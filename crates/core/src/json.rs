@@ -2,6 +2,7 @@
 
 use crate::catalog::{Part, Run};
 use crate::jobs::{Backup, Check, Pruned, Restored, Verified};
+use crate::tools::Tool;
 use serde_json::{Value, json};
 
 fn runs(runs: &[Run]) -> Value {
@@ -74,6 +75,19 @@ impl Check {
             "tool": self.tool,
             "parts": parts(&self.parts),
             "places": places.collect::<Vec<_>>(),
+        })
+        .to_string()
+    }
+}
+
+impl Tool {
+    pub fn to_json(&self) -> String {
+        json!({
+            "engine": self.engine,
+            "program": self.program,
+            "version": self.version,
+            "path": self.path.to_string_lossy(),
+            "own": self.own,
         })
         .to_string()
     }

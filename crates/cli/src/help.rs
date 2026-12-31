@@ -31,6 +31,7 @@ Usage:
   drain verify  PLACE[#ID]          read a backup and compare all checksums
   drain prune   PLACE… --keep N     remove old backups
   drain dump    DATABASE [FILE]     write one dump, as in shop.sql.zst, or to stdout
+  drain tools                       show which pg_dump, mysqldump, … are there
   drain keygen  [FILE]              make a pair of keys for --encrypt-to
   drain guide                       a short guide for language models
 
@@ -97,6 +98,7 @@ Places:
       --s3-access-key KEY  --s3-secret-key KEY  --s3-session-token TOKEN
       --place-ssh COMMAND  --place-token TOKEN  --place-fingerprint F
       --remote-dsync PATH  --connections N
+      --bwlimit RATE       leave something of the line for others: 20M a second
 
 Other:
       --config FILE        read options from a file: NAME VALUE on each line

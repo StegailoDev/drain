@@ -283,10 +283,11 @@ fn damage_is_noticed() {
             let mut bad = good.clone();
             bad[good.len() / 2] ^= 1;
             fs::write(&path, bad).unwrap();
-            let password = how
-                .contains("password")
-                .then_some("password x")
-                .unwrap_or_default();
+            let password = if how.contains("password") {
+                "password x"
+            } else {
+                ""
+            };
             assert_eq!(
                 verify(&place, password).unwrap_err().kind(),
                 ErrorKind::Corrupt,

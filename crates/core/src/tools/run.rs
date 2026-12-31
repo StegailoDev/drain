@@ -497,7 +497,12 @@ fn classify(text: &str) -> ErrorKind {
         "command denied",
     ]) {
         ErrorKind::PermissionDenied
-    } else if has(&["server version mismatch", "unsupported version"]) {
+    } else if has(&[
+        "server version mismatch",
+        "unsupported version",
+        "unknown collation",
+        "wire version",
+    ]) {
         ErrorKind::Incompatible
     } else if has(&["no space left"]) {
         ErrorKind::DiskFull

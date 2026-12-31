@@ -52,7 +52,7 @@ fn main() -> ExitCode {
 }
 
 const COMMANDS: &[&str] = &[
-    "check", "backup", "list", "restore", "verify", "prune", "dump", "keygen", "guide",
+    "check", "backup", "list", "restore", "verify", "prune", "dump", "tools", "keygen", "guide",
 ];
 
 fn run(args: &[String], json: bool) -> Result<ExitCode> {
@@ -320,6 +320,10 @@ fn perform(command: &str, mut s: Settings, places: &[&str], ui: &ui::Ui) -> Resu
                     ui.dumped(drain::dump_to(&s, std::io::stdout())?);
                 }
             }
+        }
+        "tools" => {
+            too_many(0, "drain tools")?;
+            ui.tools(&drain::tools(&s)?);
         }
         "keygen" => {
             too_many(1, "drain keygen [FILE]")?;

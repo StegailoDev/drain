@@ -490,9 +490,9 @@ dependencies = [
 
 [[package]]
 name = "dsync-core"
-version = "0.4.3"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d167db9c0d2cf5597b407c3d0b132d12bb7abb4229ce4c9a2d1b50356fc5229b"
+checksum = "3cc47b429135c70559978ad8b65d3aa222bfe7e22ca3cfc5bd7b2b9bc61c20bd"
 dependencies = [
  "blake3",
  "bytes",

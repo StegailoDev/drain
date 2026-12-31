@@ -3,6 +3,7 @@
 
 use super::load::Loader;
 use crate::error::{Result, bail, err};
+use std::collections::HashMap;
 use std::io::BufRead;
 
 struct Reader<'a> {
@@ -152,8 +153,22 @@ impl Reader<'_> {
                     self.strings(2)?;
                 }
             }
-            25 => {
+            // And sets.
+            25 | 34 => {
                 self.take(8)?;
+                self.strings(1)?;
+            }
+            35 => {
+                self.take(8)?;
+                for _ in 0..self.number()? {
+                    self.number()?;
+                    self.strings(1)?;
+                }
+            }
+            28 => self.sparse()?,
+            // Bitmaps.
+            33 => {
+                self.number()?;
                 self.strings(1)?;
             }
             _ => {
@@ -166,6 +181,51 @@ impl Reader<'_> {
                 );
             }
         }
+        Ok(())
+    }
+
+    /// Arrays, with a number before each element.
+    fn sparse(&mut self) -> Result<()> {
+        let count = self.number()?;
+        if self.number()? == 1 {
+            self.number()?;
+        }
+        for _ in 0..count {
+            self.number()?;
+            match self.number()? {
+                0 | 3 => self.strings(1)?,
+                1 | 2 => drop(self.take(8)?),
+                _ => bail!(Corrupt, "the snapshot is damaged"),
+            }
+        }
+        Ok(())
+    }
+
+    /// Hashes that only have the number of a list of names. A server wants the names
+    /// in the value itself.
+    fn templated(&mut self, kind: u8, templates: &Templates) -> Result<()> {
+        let blob = if kind == 30 {
+            self.string()?
+        } else {
+            Vec::new()
+        };
+        let id = match kind {
+            30 => packed_number(&blob),
+            _ => Some(self.number()?),
+        };
+        let (count, names) = id
+            .and_then(|id| templates.get(&id))
+            .ok_or_else(|| err!(Corrupt, "the snapshot is damaged"))?;
+        let mut value = vec![kind - 1, 1];
+        value.extend_from_slice(names);
+        if kind == 30 {
+            value.extend_from_slice(&self.taken[1..]);
+        } else {
+            let start = self.taken.len();
+            self.strings(*count)?;
+            value.extend_from_slice(&self.taken[start..]);
+        }
+        self.taken = value;
         Ok(())
     }
 
@@ -223,6 +283,25 @@ impl Reader<'_> {
     }
 }
 
+/// Names of fields that many hashes share: how many, and as they are written.
+type Templates = HashMap<u64, (u64, Vec<u8>)>;
+
+/// The first entry of a packed list, which is a number.
+fn packed_number(list: &[u8]) -> Option<u64> {
+    let (first, rest) = list.get(6..)?.split_first()?;
+    let number = |len| {
+        let bytes = rest.get(..len)?.iter().rev();
+        Some(bytes.fold(0, |n, b| n << 8 | u64::from(*b)))
+    };
+    match first {
+        ..=0x7f => Some(u64::from(*first)),
+        0xc0..=0xcf => Some(u64::from(first & 0x0f) << 8 | number(1)?),
+        0xf1..=0xf3 => number(usize::from(first - 0xef)),
+        0xf4 => number(8),
+        _ => None,
+    }
+}
+
 /// Hands every key to `loader`.
 pub fn read(input: &mut dyn BufRead, loader: &mut Loader) -> Result<()> {
     let mut r = Reader {
@@ -243,6 +322,7 @@ pub fn read(input: &mut dyn BufRead, loader: &mut Loader) -> Result<()> {
         taken.extend(checksum(taken).to_le_bytes());
     };
     let mut expires = 0;
+    let mut templates = Templates::new();
     loop {
         r.taken.clear();
         match r.byte()? {
@@ -266,6 +346,15 @@ pub fn read(input: &mut dyn BufRead, loader: &mut Loader) -> Result<()> {
                 r.numbers(3)?;
                 r.module()?;
             }
+            242 if !valkey => {
+                let id = r.number()?;
+                r.taken.clear();
+                let count = r.number()?;
+                r.strings(count)?;
+                templates.insert(id, (count, std::mem::take(&mut r.taken)));
+            }
+            // Keys that are never thrown out.
+            241 if !valkey => {}
             245 => {
                 r.strings(1)?;
                 seal(&mut r.taken);
@@ -275,7 +364,10 @@ pub fn read(input: &mut dyn BufRead, loader: &mut Loader) -> Result<()> {
                 let key = r.string()?;
                 r.taken.clear();
                 r.taken.push(kind);
-                r.value(kind, valkey)?;
+                match kind {
+                    30 | 32 if !valkey => r.templated(kind, &templates)?,
+                    _ => r.value(kind, valkey)?,
+                }
                 seal(&mut r.taken);
                 loader.key(&key, expires, &r.taken)?;
                 expires = 0;

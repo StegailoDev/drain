@@ -2,7 +2,7 @@
 //! of it is on stdout, one object per line.
 
 use crate::Failure;
-use drain::{Backup, Check, Event, Pruned, Restored, Run, Verified};
+use drain::{Backup, Check, Event, Pruned, Restored, Run, Tool, Verified};
 use serde_json::json;
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Write};
@@ -208,6 +208,30 @@ impl Ui {
                 if r.encrypted { "encrypted" } else { "" }.into(),
             ]);
         }
+        print_table(&rows);
+    }
+
+    pub fn tools(&self, tools: &[Tool]) {
+        if self.output.json {
+            for tool in tools {
+                self.result("tool", &tool.to_json(), String::new);
+            }
+            return;
+        }
+        if tools.is_empty() {
+            return self.line("there are none yet: drain gets what it needs when it needs it");
+        }
+        let row = |t: &Tool| {
+            let from = if t.own { "drain" } else { "system" };
+            [
+                t.engine.into(),
+                format!("{} {}", t.program, t.version),
+                from.into(),
+                t.path.display().to_string(),
+            ]
+        };
+        let mut rows = vec![["DATABASE", "PROGRAM", "FROM", "PATH"].map(String::from)];
+        rows.extend(tools.iter().map(row));
         print_table(&rows);
     }
 

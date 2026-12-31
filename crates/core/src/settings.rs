@@ -16,7 +16,8 @@ impl Secret {
         Self(value.into())
     }
 
-    pub(crate) fn expose(&self) -> &str {
+    /// The value itself, which nothing else shows.
+    pub fn expose(&self) -> &str {
         &self.0
     }
 }
@@ -263,6 +264,7 @@ pub const NAMES: &[(&str, ValueKind)] = &[
     ("place-fingerprint", ValueKind::One),
     ("remote-dsync", ValueKind::One),
     ("connections", ValueKind::One),
+    ("bwlimit", ValueKind::One),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -391,9 +393,8 @@ impl Settings {
             "place-token" => self.place.set("token", secret(value)?.expose())?,
             "place-ssh" => self.place.set("ssh", value)?,
             "place-fingerprint" => self.place.set("fingerprint", value)?,
-            "s3-endpoint" | "s3-region" | "s3-profile" | "remote-dsync" | "connections" => {
-                self.place.set(name, value)?
-            }
+            "s3-endpoint" | "s3-region" | "s3-profile" | "remote-dsync" | "connections"
+            | "bwlimit" => self.place.set(name, value)?,
             _ => bail!(Usage, "there is no such setting"),
         }
         Ok(())

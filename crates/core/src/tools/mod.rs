@@ -225,6 +225,74 @@ pub fn find(wanted: &Wanted, settings: &Settings, ctx: &Ctx) -> Result<Toolbox> 
     }))
 }
 
+/// A program that makes dumps, on this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Tool {
+    /// `postgres`
+    pub engine: &'static str,
+    /// `pg_dump`
+    pub program: String,
+    pub version: String,
+    pub path: PathBuf,
+    /// Whether drain has downloaded or built it.
+    pub own: bool,
+}
+
+/// All of them.
+pub fn all(ctx: &Ctx) -> Result<Vec<Tool>> {
+    let kinds: [(Kind, &[&str]); 4] = [
+        (Kind::Postgres, &["pg_dump"]),
+        (Kind::Mysql, &["mysqldump"]),
+        (Kind::Mariadb, &["mariadb-dump", "mysqldump"]),
+        (Kind::Mongodb, &["mongodump"]),
+    ];
+    let own = |kind: Kind| -> Vec<PathBuf> {
+        let entries = std::fs::read_dir(store()).into_iter().flatten().flatten();
+        let ours = |e: &std::fs::DirEntry| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let rest = name.strip_prefix(kind.as_str());
+            rest.is_some_and(|r| r.starts_with("-packaged-") || r.starts_with("-built-"))
+        };
+        entries.filter(ours).map(|e| e.path().join("bin")).collect()
+    };
+    let mut found = Vec::new();
+    for (kind, programs) in kinds {
+        let wanted = Wanted {
+            kind,
+            programs,
+            server: None,
+        };
+        let mut seen = HashSet::new();
+        let system = directories(kind).into_iter().map(|dir| (dir, false));
+        for (dir, own) in system.chain(own(kind).into_iter().map(|dir| (dir, true))) {
+            let toolbox = Toolbox {
+                home: Home::Directory(dir.clone()),
+                program: String::new(),
+                version: Version::default(),
+            };
+            if programs.iter().all(|p| program(&dir, p).is_none()) {
+                continue;
+            }
+            let Ok(Some((name, version))) = ask(&toolbox, &wanted, ctx) else {
+                continue;
+            };
+            let path = program(&dir, &name).unwrap_or(dir);
+            // Often, one directory leads to another.
+            if seen.insert(path.canonicalize().unwrap_or_else(|_| path.clone())) {
+                found.push(Tool {
+                    engine: kind.as_str(),
+                    program: name,
+                    version: version.to_string(),
+                    path,
+                    own,
+                });
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// The best of those that are in `dirs`.
 fn installed(
     wanted: &Wanted,
@@ -322,7 +390,6 @@ fn own(
     bail!(ToolMissing, "this drain was built without downloads")
 }
 
-#[cfg(feature = "fetch")]
 fn store() -> PathBuf {
     sys::cache_dir().join("tools")
 }

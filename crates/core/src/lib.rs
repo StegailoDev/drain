@@ -16,7 +16,7 @@
 //! # Ok::<(), drain::Error>(())
 //! ```
 //!
-//! Every function has an `_async` twin that works in any runtime: the work is done by
+//! The functions have `_async` twins that work in any runtime: the work is done by
 //! threads of its own. Dropping its future stops the work.
 
 mod catalog;
@@ -48,6 +48,7 @@ pub use seal::KeyPair;
 #[cfg(feature = "crypto")]
 pub use seal::keygen;
 pub use settings::{Compress, Keep, NAMES, Secret, Settings, Tools, ValueKind};
+pub use tools::Tool;
 
 use event::Ctx;
 use std::path::Path;
@@ -169,6 +170,17 @@ pub fn check(settings: &Settings) -> Result<Check> {
 /// Like [`check`], for async code.
 pub async fn check_async(settings: &Settings) -> Result<Check> {
     run_async(settings, jobs::check).await
+}
+
+/// The programs on this computer with which drain can make dumps. Others are
+/// downloaded, built or taken from Docker images when they are needed.
+pub fn tools(settings: &Settings) -> Result<Vec<Tool>> {
+    run(settings, |_, ctx| tools::all(ctx))
+}
+
+/// Like [`tools`], for async code.
+pub async fn tools_async(settings: &Settings) -> Result<Vec<Tool>> {
+    run_async(settings, |_, ctx| tools::all(ctx)).await
 }
 
 /// Writes a dump of the database `from` into a file. Its ending chooses format and

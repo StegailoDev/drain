@@ -51,6 +51,19 @@ if in_a HSET hash:ttl a 1 b 2 >/dev/null && in_a HPEXPIRE hash:ttl 100000000 FIE
   in_a EVAL "for i = 1, 2000 do redis.call('HSET', 'hash:ttl2', 'f' .. i, string.rep('v', 70)) end return 1" 0 >/dev/null
   in_a HEXPIRE hash:ttl2 100000 FIELDS 2 f1 f2 >/dev/null
 fi
+# Values that only the newest have.
+new=0
+if [ "$scheme" = redis ] && in_a CONFIG SET hash-max-template-entries 128 | grep -q OK; then
+  new=1
+  in_a CONFIG SET hash-min-template-entries 1 bitmap-default-roaring yes >/dev/null
+  in_a EVAL "for i = 1, 500 do redis.call('HSET', 'same:' .. i, 'name', 'n' .. i, 'size', i); redis.call('HSET', 'large:' .. i % 5, 'name', string.rep('n', 9000), 'size', i) end" 0 >/dev/null
+  in_a ARSET array 0 one two 3 4.5 >/dev/null
+  in_a ARSET array 100000 far >/dev/null
+  in_a SADD members a b c >/dev/null
+  in_a SEXPIRE members 100000 MEMBERS 1 a >/dev/null
+  in_a SETBIT bits 1000000 1 >/dev/null
+fi
+news() { $1 EVAL "return cjson.encode({redis.call('ARSCAN', 'array', 0, 1000000), redis.call('BITCOUNT', 'bits'), redis.call('STRLEN', 'bits'), redis.call('SMEMBERS', 'members')})" 0; $1 OBJECT ENCODING same:1; }
 sleep 1.2
 # DEBUG DIGEST would do, but is not allowed everywhere.
 sum() { # in_a|in_b [DATABASE]
@@ -80,6 +93,7 @@ for format in rdb resp; do
   works "replace $format" "$DRAIN" restore "$WORK/$format" "$V" --replace
   same "$format is replaced" "$before" "$(sum in_b) $(sum in_b 3)"
   [ $expiring = 0 ] || same "fields expire" "$(in_a HTTL hash:ttl FIELDS 2 a b | sed 's/[0-9]*$//')" "$(in_b HTTL hash:ttl FIELDS 2 a b | sed 's/[0-9]*$//')"
+  [ $new = 0 ] || same "new kinds of values" "$(news in_a)" "$(news in_b)"
   if [ "$major" -ge 7 ] && [ $format = rdb ]; then same "functions" 42 "$(in_b FCALL double 0 21)"; fi
   in_b FLUSHALL >/dev/null
 done

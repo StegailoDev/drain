@@ -1,15 +1,18 @@
 [package]
 name = "drain-ffi"
-description = "C library of drain"
+description = "C API of drain"
+publish = false
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
 
 [lib]
-name = "drain_ffi"
+name = "drain_c"
 crate-type = ["cdylib", "staticlib"]
+doc = false
 
 [dependencies]
 drain-core.workspace = true

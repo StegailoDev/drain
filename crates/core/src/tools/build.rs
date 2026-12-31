@@ -99,10 +99,7 @@ fn postgres_source(
         Some(_) => versions.first().map(Version::major),
         None => versions.last().map(Version::major),
     };
-    let best = versions
-        .into_iter()
-        .filter(|v| Some(v.major()) == lowest)
-        .next_back();
+    let best = versions.into_iter().rfind(|v| Some(v.major()) == lowest);
     let v = best.ok_or_else(|| err!(ToolMissing, "postgresql.org has no version that fits"))?;
     let url = format!("{base}v{v}/postgresql-{v}.tar.gz");
     let sum = fetch::text(&format!("{url}.sha256"), cache, ctx)?;
