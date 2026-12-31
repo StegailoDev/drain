@@ -1,0 +1,47 @@
+# drain: guide for language models
+
+drain makes, checks and restores backups of PostgreSQL, MySQL, MariaDB, MongoDB, SQLite,
+Redis and Valkey. One command does one thing and ends. It never asks, and never schedules.
+
+## Rules
+
+1. Add `--json` to every command. Each line of stdout is an object with `event`. The last
+   one is the result (`check`, `backup`, `run`, `restore`, `verify`, `prune`, `dump`) or
+   `{"event":"error","code":…,"message":…,"hint":…}`.
+2. Trust the exit status: 0 done, 1 failed, 2 wrong usage, 23 some places have no backup.
+3. Do not put passwords into commands. Use `env:NAME` or `file:PATH` in their place:
+   `drain backup env:DATABASE_URL s3://backups/shop`.
+4. `restore` refuses to touch a database with data. Only add `--replace` if the user has
+   said that this data may be lost.
+5. `backup` and `prune` delete old backups only with `--keep`, `--daily`, `--weekly`,
+   `--monthly`, `--yearly` or `--keep-for`. Show `drain prune PLACE … --dry-run` first.
+
+## Steps
+
+```sh
+drain check env:DATABASE_URL s3://backups/shop --json      # does everything work?
+drain backup env:DATABASE_URL s3://backups/shop --json     # full backup
+drain list s3://backups/shop --json                        # one object per backup
+drain verify s3://backups/shop --json                      # read it, compare checksums
+drain restore s3://backups/shop env:NEW_DATABASE_URL --json
+drain restore 's3://backups/shop#20261231T030000Z' out/    # the dump itself, as a file
+```
+
+## Choices
+
+- Large database, small changes, every night: `--incremental`. Every backup is complete by
+  itself; only new pieces are sent.
+- Encryption: `drain keygen backup.key` prints the public key. Use `--encrypt-to age1pq…`
+  for backups and `--identity backup.key` to read them. Tell the user to keep the file
+  away from the backups: without it they are lost.
+- Several options, every time the same: write them into a file, one `name value` per line
+  without dashes, and use `--config FILE`.
+- Regular backups: a line in the crontab, or a systemd timer.
+
+## Error codes
+
+`usage`, `not_found`, `permission_denied`, `authentication`, `connection`, `tool_missing`,
+`tool_failed`, `incompatible`, `conflict` (data in the way), `busy` (another drain at the
+same place), `corrupt`, `disk_full`, `cancelled`, `other`. `hint` says what may help.
+
+All options: `drain --help`. Documentation: https://drain.stegailo.com/llms.txt

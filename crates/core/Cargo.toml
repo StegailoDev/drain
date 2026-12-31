@@ -1,0 +1,47 @@
+[package]
+name = "drain-core"
+description = "Backups of PostgreSQL, MySQL, MariaDB, MongoDB, SQLite, Redis and Valkey (the library behind drain)"
+keywords = ["backup", "database", "postgres", "mysql", "s3"]
+categories = ["database", "filesystem"]
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+# Imported as `drain`; the package name `drain` on crates.io is another project.
+[lib]
+name = "drain"
+
+[features]
+default = ["crypto", "sqlite", "fetch"]
+# Encryption with passwords and keys, in the format of age.
+crypto = ["dep:age"]
+# SQLite itself, compiled in.
+sqlite = ["dep:libsqlite3-sys"]
+# Downloading and building the tools of the databases.
+fetch = ["dep:lzma-rs"]
+
+[dependencies]
+# "legacy" is for X25519 keys that people already have.
+age = { version = "0.13", default-features = false, features = ["legacy"], optional = true }
+blake3 = "1"
+dsync-core = "0.4.3"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+libsqlite3-sys = { version = "0.41", features = ["bundled"], optional = true }
+lzma-rs = { version = "0.3", optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+serde_json = "1"
+tar = { version = "0.4", default-features = false }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "time", "sync"] }
+webpki-roots = "1"
+zstd = { version = "0.13", default-features = false, features = ["zstdmt"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { version = "1", default-features = false, features = ["rt"] }

@@ -1,0 +1,117 @@
+//! What `drain`, `drain --help` and `drain guide` print.
+
+pub const SHORT: &str = "\
+drain: backups of any database with one command
+
+  drain check   DATABASE            connect, and tell what a backup would do
+  drain backup  DATABASE PLACE…     make a backup
+  drain list    PLACE               show the backups there
+  drain restore PLACE[#ID] DATABASE restore the newest one, or another
+  drain verify  PLACE[#ID]          read it and compare all checksums
+
+DATABASE is postgres://, mysql://, mariadb://, mongodb://, redis://, valkey:// or an
+SQLite file. PLACE is a directory, HOST:PATH, dsync://HOST/PATH or s3://BUCKET/PATH.
+
+  drain backup postgres://app@db/shop s3://backups/shop
+  drain backup env:DATABASE_URL s3://backups/shop --incremental --daily 7
+  drain restore s3://backups/shop postgres://app@new/shop
+
+drain --help lists all commands and options.
+";
+
+pub const LONG: &str = "\
+drain: backups of any database with one command
+
+Usage:
+  drain check   DATABASE [PLACE…]   connect, and tell what a backup would do
+  drain backup  DATABASE PLACE…     make a backup, then remove old ones if told to
+  drain list    PLACE               show the backups there, the newest first
+  drain restore PLACE[#ID] TARGET   restore the newest backup, or another one
+  drain restore FILE TARGET         restore a dump, also one of another program
+  drain verify  PLACE[#ID]          read a backup and compare all checksums
+  drain prune   PLACE… --keep N     remove old backups
+  drain dump    DATABASE [FILE]     write one dump, as in shop.sql.zst, or to stdout
+  drain keygen  [FILE]              make a pair of keys for --encrypt-to
+  drain guide                       a short guide for language models
+
+DATABASE:
+  postgres://USER@HOST/DB?sslmode=verify-full     all that libpq knows
+  mysql://USER@HOST/DB   mariadb://USER@HOST/DB
+  mongodb://USER@HOST/DB   mongodb+srv://…
+  redis://HOST   rediss://HOST   valkey://HOST
+  app.db   sqlite:///srv/app.db
+  Without DB, all databases of the server are taken.
+PLACE:
+  a directory, [USER@]HOST:PATH over SSH, dsync://HOST/PATH, s3://BUCKET/PATH
+TARGET:
+  a DATABASE, or a file or directory for the dumps themselves
+
+env:NAME and file:PATH stand for a value that is there, so that no password has to be
+in the command: drain backup env:DATABASE_URL s3://backups/shop
+
+What is stored:
+      --full               all of it, as an ordinary file (default)
+      --incremental        only what the last backup did not have
+      --format FORMAT      postgres: custom, directory, tar, basebackup, sql
+                           mongodb: archive, bson    sqlite: db, sql
+                           redis, valkey: rdb, resp  mysql, mariadb: sql
+      --database NAME      only this one (*)
+      --table NAME         only this one (*)
+      --exclude-table NAME all but this one (*)
+      --schema-only        no data
+      --data-only          no schema
+      --globals            also roles and tablespaces
+      --name NAME          what the backups are called (default: the database)
+
+Compression and encryption:
+      --compress HOW       none, gzip:1-9, zstd:1-22 (default zstd:3)
+      --compress-threads N
+      --compress-long      look for repetitions in 128 MiB
+      --encrypt-to KEY     public key, age1pq… or age1… (*)
+      --password PASSWORD  encrypt with a password, and read with it
+      --identity KEY|FILE  private key to read with (*)
+
+What is kept (without these, everything is):
+      --keep N             the newest N; the newest one always stays
+      --daily N            one a day of the last N days that have any
+      --weekly N  --monthly N  --yearly N
+      --keep-for TIME      all that are not older than 30d, 12w, 1y
+  -n, --dry-run            prune: only show what would be removed
+
+How it is done:
+      --replace            restore over data that is there
+      --jobs N             parallel connections, where the tools can do that
+      --timeout TIME       give up after 90s, 10m, 2h
+      --retries N          for lost connections to the place (default 3)
+      --temp-dir DIR
+      --chunk-size SIZE    pieces of incremental backups (default 64K)
+      --pack-size SIZE     files they are stored in (default 32M)
+      --ssh USER@HOST      reach the database through this computer
+      --container NAME     use the programs in this running Docker container
+      --tools FROM         auto, system, download, build, docker
+      --tool-version V     such as 17
+      --tool-arg ARG       pass it on to pg_dump, mysqldump, … (*)
+
+Places:
+      --s3-endpoint URL  --s3-region NAME  --s3-profile NAME
+      --s3-access-key KEY  --s3-secret-key KEY  --s3-session-token TOKEN
+      --place-ssh COMMAND  --place-token TOKEN  --place-fingerprint F
+      --remote-dsync PATH  --connections N
+
+Other:
+      --config FILE        read options from a file: NAME VALUE on each line
+      --json               one JSON object per line on stdout
+  -P, --progress           show progress also if this is no terminal
+  -v, --verbose            tell what is done
+  -q, --quiet              only errors
+  -h, --help  -V, --version
+
+(*) may be given several times.
+
+Exit status: 0 done, 1 failed, 2 wrong usage, 23 some places have no backup,
+130 interrupted. drain never schedules anything: use cron or a systemd timer.
+
+  0 3 * * *  drain backup env:DATABASE_URL s3://backups/shop --daily 7 --weekly 4
+";
+
+pub const GUIDE: &str = include_str!("guide.md");

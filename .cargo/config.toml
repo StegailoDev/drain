@@ -1,0 +1,3 @@
+# Tests leave the cache of the user alone.
+[env]
+DRAIN_CACHE = { value = "target/test-cache", relative = true }

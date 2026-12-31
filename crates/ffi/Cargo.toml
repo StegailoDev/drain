@@ -1,0 +1,15 @@
+[package]
+name = "drain-ffi"
+description = "C library of drain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "drain_ffi"
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+drain-core.workspace = true

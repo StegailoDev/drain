@@ -1,0 +1,380 @@
+//! Terminal output: results on stdout, everything else on stderr. With `--json`, all
+//! of it is on stdout, one object per line.
+
+use crate::Failure;
+use drain::{Backup, Check, Event, Pruned, Restored, Run, Verified};
+use serde_json::json;
+use std::fmt::Write as _;
+use std::io::{IsTerminal, Write};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+#[derive(Default)]
+pub struct Output {
+    pub verbose: bool,
+    pub quiet: bool,
+    pub progress: bool,
+    pub json: bool,
+}
+
+pub struct Ui {
+    output: Output,
+    tty: bool,
+    status: Mutex<Status>,
+}
+
+/// The single updating progress line.
+#[derive(Default)]
+struct Status {
+    shown: bool,
+    last: Duration,
+}
+
+impl Ui {
+    pub fn new(output: Output) -> Self {
+        Self {
+            output,
+            tty: std::io::stderr().is_terminal(),
+            status: Mutex::default(),
+        }
+    }
+
+    pub fn json(&self) -> bool {
+        self.output.json
+    }
+
+    pub fn event(&self, event: Event<'_>) {
+        let o = &self.output;
+        match event {
+            Event::Warning(text) if o.json => print_json("warning", json!({ "message": text })),
+            Event::Warning(text) => {
+                self.line(&format!("drain: {} {text}", paint(YELLOW, "warning:")));
+            }
+            Event::Info(text) if o.verbose && o.json => {
+                print_json("info", json!({ "message": text }));
+            }
+            Event::Info(text) if o.verbose => self.line(&format!("drain: {text}")),
+            Event::Progress { bytes, elapsed } => self.progress(bytes, elapsed),
+            _ => {}
+        }
+    }
+
+    /// Removes the progress line.
+    pub fn finish(&self) {
+        if let Ok(mut status) = self.status.lock() {
+            clear(&mut status);
+        }
+    }
+
+    fn line(&self, text: &str) {
+        self.finish();
+        eprintln!("{text}");
+    }
+
+    /// "1.2 GiB read, 85 MiB/s, 14 s"
+    fn progress(&self, bytes: u64, elapsed: Duration) {
+        let o = &self.output;
+        // Programs and logs have to ask for it, and get less.
+        let live = self.tty && knows_sequences() && !o.json;
+        if o.quiet || !(live || o.progress) {
+            return;
+        }
+        let Ok(mut status) = self.status.lock() else {
+            return;
+        };
+        if !live && elapsed < status.last + Duration::from_secs(2) {
+            return;
+        }
+        status.last = elapsed;
+        let rate = bytes as f64 / elapsed.as_secs_f64().max(0.001);
+        if o.json {
+            let elapsed = elapsed.as_secs_f64();
+            return print_json("progress", json!({ "bytes": bytes, "elapsed_s": elapsed }));
+        }
+        let text = format!(
+            "{}, {}/s, {}",
+            human(bytes),
+            human(rate as u64),
+            time(elapsed)
+        );
+        if live {
+            status.shown = true;
+            // Without wrapping, so that it stays one line in a narrow window.
+            eprint!("\r\x1b[?7l{text}\x1b[K\x1b[?7h");
+            let _ = std::io::stderr().flush();
+        } else {
+            eprintln!("{text}");
+        }
+    }
+
+    /// The result of a command: JSON, or text for people.
+    fn result(&self, event: &str, json: &str, text: impl FnOnce() -> String) {
+        self.finish();
+        if self.output.json {
+            print_line(&format!("{{\"event\":\"{event}\",{}", &json[1..]));
+        } else if !self.output.quiet {
+            print_line(text().trim_end());
+        }
+    }
+
+    pub fn backup(&self, b: &Backup) {
+        self.result("backup", &b.to_json(), || {
+            let run = &b.run;
+            let mut text = format!(
+                "{}  {} {}, {}, {}\n",
+                run.label(),
+                run.engine,
+                run.version,
+                human(run.size()),
+                time(b.elapsed)
+            );
+            for p in &b.places {
+                let _ = match &p.error {
+                    Some(e) => writeln!(text, "  {}  {} {e}", p.place, paint(RED, "failed:")),
+                    None => writeln!(
+                        text,
+                        "  {}  {} stored{}",
+                        p.place,
+                        human(p.stored),
+                        removed(&p.removed)
+                    ),
+                };
+            }
+            text
+        });
+    }
+
+    pub fn restored(&self, r: &Restored) {
+        self.result("restore", &r.to_json(), || {
+            let parts = r
+                .parts
+                .iter()
+                .map(|p| p.database.as_deref().unwrap_or(&p.format));
+            let parts = parts.collect::<Vec<_>>().join(", ");
+            format!(
+                "restored {parts}: {} in {}",
+                human(r.bytes),
+                time(r.elapsed)
+            )
+        });
+    }
+
+    pub fn verified(&self, v: &Verified) {
+        self.result("verify", &v.to_json(), || {
+            let what = match v.contents {
+                true => "all of it can be read",
+                false => "the files are undamaged; to read the contents too, give the key",
+            };
+            format!("{}: {what} ({})", v.run.label(), time(v.elapsed))
+        });
+    }
+
+    pub fn pruned(&self, p: &Pruned, dry_run: bool) {
+        self.result("prune", &p.to_json(), || {
+            let mut text = String::new();
+            for run in &p.runs {
+                let _ = writeln!(text, "{}", run.label());
+            }
+            let what = if dry_run {
+                "would be removed"
+            } else {
+                "removed"
+            };
+            let n = p.runs.len();
+            text + &format!("{n} backups {what} from {}, {}", p.place, human(p.bytes))
+        });
+    }
+
+    pub fn list(&self, runs: &[Run]) {
+        if self.output.json {
+            for run in runs {
+                self.result("run", &run.to_json(), String::new);
+            }
+            return;
+        }
+        if runs.is_empty() {
+            return self.line("there are no backups");
+        }
+        let mut rows =
+            vec![["ID", "NAME", "DATABASE", "MODE", "SIZE", "STORED", ""].map(String::from)];
+        for r in runs {
+            rows.push([
+                r.id.clone(),
+                r.name.clone(),
+                format!("{} {}", r.engine, r.version),
+                if r.incremental { "incremental" } else { "full" }.into(),
+                human(r.size()),
+                human(r.stored),
+                if r.encrypted { "encrypted" } else { "" }.into(),
+            ]);
+        }
+        print_table(&rows);
+    }
+
+    pub fn check(&self, c: &Check) {
+        self.result("check", &c.to_json(), || {
+            let mut text = format!("{} {}  {}\n", c.engine, c.version, c.source);
+            let mut row = |name: &str, value: &str| {
+                let _ = writeln!(text, "  {name:<10}{value}");
+            };
+            if let Some(tls) = &c.tls {
+                row("tls", tls);
+            }
+            if let Some(size) = c.size {
+                row("size", &human(size));
+            }
+            if let Some(tool) = &c.tool {
+                row("tool", tool);
+            }
+            for part in &c.parts {
+                let what = part.database.as_deref().unwrap_or("all");
+                row("dump", &format!("{what} ({})", part.format));
+            }
+            for (place, runs) in &c.places {
+                row("place", &format!("{place}, {runs} backups"));
+            }
+            text
+        });
+    }
+
+    pub fn dumped(&self, bytes: u64) {
+        match self.output.json {
+            true => print_json("dump", json!({ "bytes": bytes })),
+            // The dump itself may be on stdout.
+            false if !self.output.quiet => self.line(&human(bytes)),
+            false => {}
+        }
+    }
+
+    pub fn keys(&self, public: &str, private: Option<&str>) {
+        let json = json!({ "public": public, "private": private });
+        self.result("keygen", &json.to_string(), || public.to_string());
+    }
+}
+
+fn removed(runs: &[Run]) -> String {
+    match runs.len() {
+        0 => String::new(),
+        1 => format!(", {} removed", runs[0].label()),
+        n => format!(", {n} old ones removed"),
+    }
+}
+
+fn print_table<const N: usize>(rows: &[[String; N]]) {
+    let widths: Vec<usize> = (0..N)
+        .map(|c| rows.iter().map(|r| r[c].chars().count()).max().unwrap_or(0))
+        .collect();
+    for row in rows {
+        let mut line = String::new();
+        for (cell, width) in row.iter().zip(&widths) {
+            let _ = write!(line, "{cell:width$}  ");
+        }
+        print_line(line.trim_end());
+    }
+}
+
+/// Prints an object with the kind of event as its first field.
+fn print_json(event: &str, object: serde_json::Value) {
+    print_line(&format!(
+        "{{\"event\":\"{event}\",{}",
+        &object.to_string()[1..]
+    ));
+}
+
+pub fn print_error(e: &Failure, json: bool) {
+    if json {
+        return print_json(
+            "error",
+            json!({ "code": e.kind.as_str(), "message": e.message, "hint": e.hint }),
+        );
+    }
+    eprintln!("drain: {} {}", paint(RED, "error:"), e.message);
+    if let Some(hint) = &e.hint {
+        eprintln!("{} {hint}", paint(CYAN, "hint:"));
+    }
+}
+
+/// Unlike `println!`, survives `drain list … | head`.
+pub fn print_line(text: &str) {
+    let _ = writeln!(std::io::stdout(), "{text}");
+}
+
+fn clear(status: &mut Status) {
+    if std::mem::take(&mut status.shown) {
+        eprint!("\r\x1b[K");
+        let _ = std::io::stderr().flush();
+    }
+}
+
+/// "1.5 GiB"
+fn human(bytes: u64) -> String {
+    let mut n = bytes as f64;
+    let mut units = ["KiB", "MiB", "GiB", "TiB"].iter();
+    if n < 1000.0 {
+        return format!("{bytes} B");
+    }
+    loop {
+        n /= 1024.0;
+        let unit = units.next();
+        if n < 1000.0 || units.len() == 0 {
+            let digits = usize::from(n < 10.0);
+            return format!("{n:.digits$} {}", unit.unwrap_or(&"TiB"));
+        }
+    }
+}
+
+/// "0.41 s", "42 s", "3 min 20 s", "2 h 5 min"
+fn time(t: Duration) -> String {
+    match t.as_secs() {
+        s if s < 10 => format!("{:.2} s", t.as_secs_f64()),
+        s if s < 60 => format!("{s} s"),
+        s if s < 3600 => format!("{} min {} s", s / 60, s % 60),
+        s => format!("{} h {} min", s / 3600, s / 60 % 60),
+    }
+}
+
+const RED: u8 = 31;
+const YELLOW: u8 = 33;
+const CYAN: u8 = 36;
+
+/// Unless stderr is no terminal.
+fn paint(color: u8, text: &str) -> String {
+    let wanted = std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
+    match wanted && knows_sequences() {
+        true => format!("\x1b[1;{color}m{text}\x1b[0m"),
+        false => text.into(),
+    }
+}
+
+/// Whether stderr is a terminal that understands escape sequences.
+fn knows_sequences() -> bool {
+    static KNOWN: OnceLock<bool> = OnceLock::new();
+    *KNOWN.get_or_init(|| {
+        let dumb = std::env::var_os("TERM").is_some_and(|v| v == "dumb");
+        !dumb && std::io::stderr().is_terminal() && enable_sequences()
+    })
+}
+
+#[cfg(not(windows))]
+fn enable_sequences() -> bool {
+    true
+}
+
+/// Older consoles have to be asked to.
+#[cfg(windows)]
+fn enable_sequences() -> bool {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    unsafe extern "system" {
+        fn GetConsoleMode(console: *mut c_void, mode: *mut u32) -> i32;
+        fn SetConsoleMode(console: *mut c_void, mode: u32) -> i32;
+    }
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 4;
+    let console = std::io::stderr().as_raw_handle();
+    let mut mode = 0;
+    // SAFETY: stderr stays open, and `mode` is writable.
+    unsafe {
+        GetConsoleMode(console, &mut mode) != 0
+            && SetConsoleMode(console, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING) != 0
+    }
+}

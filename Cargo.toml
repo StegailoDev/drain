@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/cli", "crates/ffi"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/StegailoDev/drain"
+homepage = "https://drain.stegailo.com/"
+
+[workspace.dependencies]
+drain-core = { path = "crates/core", version = "0.1.0" }
+
+# Size over speed: the work is done by zstd, BLAKE3 and the database's own tools,
+# which bring their own optimized code.
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.release.package]
+zstd-sys = { opt-level = 3 }
+blake3 = { opt-level = 3 }
+chacha20poly1305 = { opt-level = 3 }
+chacha20 = { opt-level = 3 }
+poly1305 = { opt-level = 3 }
+
+# For the C library: panics must not abort the program that loaded it.
+[profile.release-ffi]
+inherits = "release"
+panic = "unwind"
+
+# Tests compress, encrypt and hash a lot.
+[profile.dev.package."*"]
+opt-level = 2

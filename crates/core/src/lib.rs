@@ -1,0 +1,188 @@
+//! drain: backups of PostgreSQL, MySQL, MariaDB, MongoDB, SQLite, Redis and Valkey
+//! to a directory, another computer or S3.
+//!
+//! This is the library behind the `drain` command. It does what it is told once, and
+//! returns: when a backup is made is up to whoever calls it.
+//!
+//! ```no_run
+//! use drain::Settings;
+//!
+//! let mut settings = Settings::new("postgres://app@db/shop", "s3://backups/shop")?;
+//! settings.incremental = true;
+//! settings.keep.daily = Some(7);
+//! settings.set("password", "env:BACKUP_PASSWORD")?;
+//! let backup = drain::backup(&settings)?;
+//! println!("{}: {} bytes", backup.run.label(), backup.run.stored);
+//! # Ok::<(), drain::Error>(())
+//! ```
+//!
+//! Every function has an `_async` twin that works in any runtime: the work is done by
+//! threads of its own. Dropping its future stops the work.
+
+mod catalog;
+mod chunk;
+mod codec;
+mod engine;
+mod error;
+mod event;
+mod incremental;
+mod index;
+mod jobs;
+mod json;
+mod place;
+mod prune;
+mod seal;
+mod settings;
+mod source;
+mod sys;
+
+pub use catalog::{Part, Run, StoredFile};
+pub use dsync;
+pub use error::{Error, ErrorKind, Result};
+pub use event::{Cancel, Event, Events};
+pub use jobs::{Backup, Check, Pruned, Restored, Stored, Verified};
+pub use seal::KeyPair;
+#[cfg(feature = "crypto")]
+pub use seal::keygen;
+pub use settings::{Compress, Keep, NAMES, Secret, Settings, Tools, ValueKind};
+
+use event::Ctx;
+use std::path::Path;
+
+fn run<T: Send + 'static>(
+    settings: &Settings,
+    work: impl FnOnce(&Settings, &Ctx) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let settings = settings.clone();
+    sys::join(sys::thread("drain", move || {
+        perform(&settings, Cancel::new(), work)
+    })?)
+}
+
+fn perform<T>(
+    settings: &Settings,
+    dropped: Cancel,
+    work: impl FnOnce(&Settings, &Ctx) -> Result<T>,
+) -> Result<T> {
+    let mut ctx = Ctx::new(
+        settings.events.clone(),
+        settings.cancel.clone(),
+        settings.timeout,
+    );
+    ctx.dropped = dropped;
+    // Whatever has failed because the job was stopped, that is why.
+    work(settings, &ctx).map_err(|e| ctx.check().err().unwrap_or(e))
+}
+
+async fn run_async<T: Send + 'static>(
+    settings: &Settings,
+    work: impl FnOnce(&Settings, &Ctx) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    struct Guard(Cancel);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.cancel();
+        }
+    }
+    let settings = settings.clone();
+    let guard = Guard(Cancel::new());
+    let dropped = guard.0.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    sys::thread("drain", move || {
+        let _ = tx.send(perform(&settings, dropped, work));
+    })?;
+    match rx.await {
+        Ok(result) => result,
+        Err(_) => Err(error::err!(Other, "internal error")),
+    }
+}
+
+/// Makes a backup of the database `from` at each of the places `to`, and then removes
+/// old ones there if [`Settings::keep`] has rules.
+///
+/// It is an error if no place has the backup. If only some have it, see
+/// [`Backup::is_partial`].
+pub fn backup(settings: &Settings) -> Result<Backup> {
+    run(settings, jobs::backup)
+}
+
+/// Like [`backup`], for async code.
+pub async fn backup_async(settings: &Settings) -> Result<Backup> {
+    run_async(settings, jobs::backup).await
+}
+
+/// Restores a backup into the database `to`, or as files into a directory.
+///
+/// `from` is a place, which means its newest backup, or a place and the ID or name of
+/// one: `s3://backups/shop#20261231T030000Z`. It may also be a dump in a local file.
+///
+/// A database with data in it is an error, unless [`Settings::replace`] is set.
+pub fn restore(settings: &Settings) -> Result<Restored> {
+    run(settings, jobs::restore)
+}
+
+/// Like [`restore`], for async code.
+pub async fn restore_async(settings: &Settings) -> Result<Restored> {
+    run_async(settings, jobs::restore).await
+}
+
+/// The backups at the place `to`, the newest first.
+pub fn list(settings: &Settings) -> Result<Vec<Run>> {
+    run(settings, jobs::list)
+}
+
+/// Like [`list`], for async code.
+pub async fn list_async(settings: &Settings) -> Result<Vec<Run>> {
+    run_async(settings, jobs::list).await
+}
+
+/// Fetches a backup from the place `to`, and compares all checksums.
+pub fn verify(settings: &Settings) -> Result<Verified> {
+    run(settings, jobs::verify)
+}
+
+/// Like [`verify`], for async code.
+pub async fn verify_async(settings: &Settings) -> Result<Verified> {
+    run_async(settings, jobs::verify).await
+}
+
+/// Removes the backups at the places `to` that [`Settings::keep`] does not want. With
+/// [`Settings::dry_run`], it only tells which.
+pub fn prune(settings: &Settings) -> Result<Vec<Pruned>> {
+    run(settings, jobs::prune)
+}
+
+/// Like [`prune`], for async code.
+pub async fn prune_async(settings: &Settings) -> Result<Vec<Pruned>> {
+    run_async(settings, jobs::prune).await
+}
+
+/// Connects to the database `from`, and to the places `to` if there are any, but
+/// stores nothing.
+pub fn check(settings: &Settings) -> Result<Check> {
+    run(settings, jobs::check)
+}
+
+/// Like [`check`], for async code.
+pub async fn check_async(settings: &Settings) -> Result<Check> {
+    run_async(settings, jobs::check).await
+}
+
+/// Writes a dump of the database `from` into a file. Its ending chooses format and
+/// compression, as in `shop.sql.zst`, unless the settings do. Returns the size of the
+/// dump before compression.
+pub fn dump(settings: &Settings, path: impl AsRef<Path>) -> Result<u64> {
+    let path = path.as_ref().to_path_buf();
+    run(settings, move |s, ctx| jobs::dump_file(s, &path, ctx))
+}
+
+/// Like [`dump`], for async code.
+pub async fn dump_async(settings: &Settings, path: impl AsRef<Path>) -> Result<u64> {
+    let path = path.as_ref().to_path_buf();
+    run_async(settings, move |s, ctx| jobs::dump_file(s, &path, ctx)).await
+}
+
+/// Like [`dump`], but writes to anything.
+pub fn dump_to(settings: &Settings, mut out: impl std::io::Write + Send + 'static) -> Result<u64> {
+    run(settings, move |s, ctx| jobs::dump(s, &mut out, ctx))
+}
