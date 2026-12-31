@@ -1,7 +1,7 @@
 //! What `drain`, `drain --help` and `drain guide` print.
 
 pub const SHORT: &str = "\
-drain: backups of any database with one command
+drain: database backups with one command
 
   drain check   DATABASE            connect, and tell what a backup would do
   drain backup  DATABASE PLACE…     make a backup
@@ -20,7 +20,7 @@ drain --help lists all commands and options.
 ";
 
 pub const LONG: &str = "\
-drain: backups of any database with one command
+drain: database backups with one command
 
 Usage:
   drain check   DATABASE [PLACE…]   connect, and tell what a backup would do

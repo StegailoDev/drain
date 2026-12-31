@@ -1,0 +1,154 @@
+# Command line
+
+```
+drain check   DATABASE [PLACE…]   connect, and tell what a backup would do
+drain backup  DATABASE PLACE…     make a backup, then remove old ones if told to
+drain list    PLACE               show the backups there, the newest first
+drain restore PLACE[#ID] TARGET   restore the newest backup, or another one
+drain restore FILE TARGET         restore a dump, also one of another program
+drain verify  PLACE[#ID]          read a backup and compare all checksums
+drain prune   PLACE… --keep N     remove old backups
+drain dump    DATABASE [FILE]     write one dump, as in shop.sql.zst, or to stdout
+drain tools                       show which pg_dump, mysqldump, … are there
+drain keygen  [FILE]              make a pair of keys for --encrypt-to
+drain guide                       a short guide for language models
+```
+
+`DATABASE` is a URL or an SQLite file, see [databases](databases.md). `PLACE` is a directory,
+`[user@]host:path`, `dsync://host/path` or `s3://bucket/path`. With several places, the
+database is read once and the same backup goes to all of them. If some of them fail, the
+others have it, and the exit status is `23`.
+
+`env:NAME` and `file:PATH` stand for a value that is there: for databases, places, passwords
+and keys.
+
+## What is stored
+
+| option | default | |
+|---|---|---|
+| `--full` | yes | all of it, as an ordinary file |
+| `--incremental` | | only [the pieces that are new](how-it-works.md#incremental-backups) |
+| `--format FORMAT` | the first one | see [databases](databases.md) |
+| `--database NAME` | the one in the URL, or all | only this one; may be given several times |
+| `--table NAME` | all | only this one; may be given several times |
+| `--exclude-table NAME` | | all but this one; may be given several times |
+| `--schema-only`, `--data-only` | | tables without rows, or rows without tables |
+| `--globals` | | also roles, tablespaces and users |
+| `--name NAME` | the database | what the backups are called |
+
+An option that the database cannot follow is an error. drain does not ignore any.
+
+If two databases have the same name and go to the same place, give them different
+`--name`s: that is how drain knows which backups belong together.
+
+## Compression
+
+| option | default | |
+|---|---|---|
+| `--compress HOW` | `zstd:3` | `none`, `gzip:1` to `gzip:9`, `zstd:1` to `zstd:22` |
+| `--compress-threads N` | 1 | for zstd |
+| `--compress-long` | | zstd looks for repetitions in the last 128 MiB; needs that much memory |
+
+Incremental backups are compressed with zstd or not at all, and by one thread.
+
+## Encryption
+
+| option | |
+|---|---|
+| `--encrypt-to KEY` | a public key, `age1pq…` or `age1…`; may be given several times, then each key opens it |
+| `--password PASSWORD` | encrypts with a password, and reads with it |
+| `--identity KEY` | a private key or a file with some, to read; may be given several times |
+
+`drain keygen FILE` writes a private key into the file and prints the public one. These keys
+(ML-KEM-768 with X25519) also withstand quantum computers. The public ones are 2000 characters long, so
+use `--encrypt-to file:backup.pub`. Short keys of `age-keygen` (X25519) work too, but the format
+does not allow both kinds in one file.
+
+## What is kept
+
+| option | |
+|---|---|
+| `--keep N` | the newest N |
+| `--daily N` | the newest one of each of the last N days that have any |
+| `--weekly N`, `--monthly N`, `--yearly N` | the same with weeks, months and years |
+| `--keep-for TIME` | all that are not older than `30d`, `12w`, `1y` |
+
+A backup stays if any of these wants it. Without them, all stay. The newest one always does.
+
+`drain backup` follows them after it has succeeded, and only for backups with the same name
+and of the same kind: `--incremental --keep 14` never removes a full backup. `drain prune`
+does the same for all names and both kinds. With `-n` it only shows what it would remove.
+
+Days begin at midnight UTC.
+
+## How it is done
+
+| option | default | |
+|---|---|---|
+| `--replace` | | restore over data that is there |
+| `--jobs N` | 1 | parallel connections, where the tools can do that |
+| `--timeout TIME` | none | give up after `90s`, `10m`, `2h` |
+| `--retries N` | 3 | when the connection to the place is lost |
+| `--temp-dir DIR` | of the system | full backups need room for the compressed dump there |
+| `--chunk-size SIZE` | `64K` | average size of the pieces of incremental backups |
+| `--pack-size SIZE` | `32M` | size of the files they are stored in |
+| `--ssh USER@HOST` | | reach the database through this computer |
+| `--container NAME` | | use the programs in this running Docker container |
+| `--tools FROM` | `auto` | `system`, `download`, `build` or `docker`, see [how it works](how-it-works.md#where-the-tools-come-from) |
+| `--tool-version V` | that of the server | such as `17` |
+| `--tool-arg ARG` | | passed on to `pg_dump`, `mysqldump` and so on; may be given several times |
+
+Keep `--chunk-size` as it is once you have backups. After a change, no piece matches the old ones,
+and everything is stored again.
+
+## Places
+
+| option | |
+|---|---|
+| `--s3-endpoint URL` | for storage that is not of AWS |
+| `--s3-region NAME`, `--s3-profile NAME` | |
+| `--s3-access-key KEY`, `--s3-secret-key KEY`, `--s3-session-token TOKEN` | by default, from the environment and files that the AWS tools use |
+| `--place-ssh COMMAND` | instead of `ssh`, such as `ssh -p 2222 -i key` |
+| `--place-token TOKEN`, `--place-fingerprint F` | for `dsync://` |
+| `--remote-dsync PATH` | where `dsync` is on the other computer |
+| `--connections N` | |
+| `--bwlimit RATE` | such as `20M` bytes a second |
+
+## Files with options
+
+```sh
+drain backup --config shop.conf
+```
+
+There is one option on each line, without dashes, and its value after a space. `from` is the
+database and `to` a place. Switches need no value. Lines that begin with `#` are comments.
+
+```
+from         env:DATABASE_URL
+to           s3://backups/shop
+to           nas:/srv/backups/shop
+incremental
+compress     zstd:12
+keep         14
+```
+
+What the command line says goes before the file.
+
+## Output
+
+| option | |
+|---|---|
+| `--json` | [one JSON object per line](automation.md) on stdout |
+| `-P`, `--progress` | show progress also if this is no terminal |
+| `-v`, `--verbose` | tell what is done, and with which tools |
+| `-q`, `--quiet` | only errors |
+
+## Exit status
+
+| status | meaning |
+|---|---|
+| `0` | done |
+| `1` | failed |
+| `2` | the command makes no sense |
+| `23` | the backup is made, but some places do not have it |
+| `130` | interrupted; no unfinished backup stays |
