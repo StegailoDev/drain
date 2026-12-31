@@ -34,6 +34,25 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime> {
         .map_err(|e| err!(Other, "cannot start threads: {e}"))
 }
 
+/// Does something with dsync, until the job has to stop.
+pub fn block_on<T>(ctx: &Ctx, work: impl Future<Output = dsync::Result<T>>) -> Result<T> {
+    ctx.check()?;
+    let stopped = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if let Err(e) = ctx.check() {
+                return e;
+            }
+        }
+    };
+    runtime()?.block_on(async {
+        tokio::select! {
+            result = work => Ok(result?),
+            e = stopped => Err(e),
+        }
+    })
+}
+
 impl Place {
     pub fn new(url: &str, settings: &Settings, ctx: &Ctx) -> Result<Self> {
         use dsync::Location::{Local, Web};
@@ -87,21 +106,7 @@ impl Place {
     }
 
     fn run<T>(&self, work: impl Future<Output = dsync::Result<T>>) -> Result<T> {
-        self.ctx.check()?;
-        let stopped = async {
-            loop {
-                tokio::time::sleep(Duration::from_millis(200)).await;
-                if let Err(e) = self.ctx.check() {
-                    return e;
-                }
-            }
-        };
-        runtime()?.block_on(async {
-            tokio::select! {
-                result = work => Ok(result?),
-                e = stopped => Err(e),
-            }
-        })
+        block_on(&self.ctx, work)
     }
 
     /// All files there. A place that does not exist yet has none; but a bucket is not

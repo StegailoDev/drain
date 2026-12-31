@@ -1,5 +1,6 @@
 //! What drain does with each kind of database.
 
+mod postgres;
 #[cfg(feature = "sqlite")]
 mod sqlite;
 
@@ -44,8 +45,10 @@ pub fn open(
     repeatable: bool,
     ctx: &Ctx,
 ) -> Result<Box<dyn Engine>> {
-    let _ = repeatable;
     match source.kind {
+        Kind::Postgres => Ok(Box::new(postgres::Postgres::new(
+            source, settings, repeatable, ctx,
+        )?)),
         #[cfg(feature = "sqlite")]
         Kind::Sqlite => Ok(Box::new(sqlite::Sqlite::new(source, settings, ctx)?)),
         kind => bail!(Usage, "this drain was built without {kind}"),

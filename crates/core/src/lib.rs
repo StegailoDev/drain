@@ -35,6 +35,8 @@ mod seal;
 mod settings;
 mod source;
 mod sys;
+mod tools;
+mod tunnel;
 
 pub use catalog::{Part, Run, StoredFile};
 pub use dsync;

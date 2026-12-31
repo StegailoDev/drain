@@ -35,5 +35,8 @@ inherits = "release"
 panic = "unwind"
 
 # Tests compress, encrypt and hash a lot.
+[profile.dev]
+opt-level = 1
+
 [profile.dev.package."*"]
 opt-level = 2
