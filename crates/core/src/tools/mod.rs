@@ -85,6 +85,8 @@ enum Home {
 #[derive(Clone, Debug)]
 pub struct Toolbox {
     home: Home,
+    /// The first of the wanted programs that it has.
+    pub program: String,
     pub version: Version,
 }
 
@@ -124,6 +126,8 @@ impl Wanted<'_> {
                 let number = |v: &Version| v.part(0) * 100 + v.part(1);
                 number(tool).checked_sub(number(server))
             }
+            // The newest ones refuse everything before 4.2.
+            Kind::Mongodb if server.series() < (4, 2) && tool.series() >= (100, 10) => None,
             _ => Some(u32::MAX - tool.major() * 1000 - tool.part(1)),
         }
     }
@@ -152,16 +156,21 @@ pub fn find(wanted: &Wanted, settings: &Settings, ctx: &Ctx) -> Result<Toolbox> 
     if let Some(name) = &settings.container {
         let toolbox = Toolbox {
             home: Home::Container(name.clone()),
+            program: String::new(),
             version: Version::default(),
         };
-        let Some(version) = ask(&toolbox, wanted, ctx)? else {
+        let Some((program, version)) = ask(&toolbox, wanted, ctx)? else {
             bail!(
                 ToolMissing,
                 "the container {name} has no {}",
                 wanted.programs[0]
             );
         };
-        return Ok(Toolbox { version, ..toolbox });
+        return Ok(Toolbox {
+            program,
+            version,
+            ..toolbox
+        });
     }
     let pinned = settings.tool_version.as_deref();
     let pinned = pinned
@@ -228,17 +237,25 @@ fn installed(
     for dir in dirs {
         let toolbox = Toolbox {
             home: Home::Directory(dir.clone()),
+            program: String::new(),
             version: Version::default(),
         };
         if wanted.programs.iter().all(|p| program(dir, p).is_none()) {
             continue;
         }
-        let Ok(Some(version)) = ask(&toolbox, wanted, ctx) else {
+        let Ok(Some((program, version))) = ask(&toolbox, wanted, ctx) else {
             continue;
         };
         match rank(&version) {
             Some(rank) if best.as_ref().is_none_or(|(r, _)| rank < *r) => {
-                best = Some((rank, Toolbox { version, ..toolbox }));
+                best = Some((
+                    rank,
+                    Toolbox {
+                        program,
+                        version,
+                        ..toolbox
+                    },
+                ));
             }
             Some(_) => {}
             None => unfit.push(version.to_string()),
@@ -329,6 +346,7 @@ fn docker(wanted: &Wanted, pinned: Option<&Version>, ctx: &Ctx) -> Result<Toolbo
     };
     let toolbox = Toolbox {
         home: Home::Image(format!("{image}:{tag}")),
+        program: String::new(),
         version: Version::default(),
     };
     let present = run::docker(&["image", "inspect", &format!("{image}:{tag}")], ctx);
@@ -340,7 +358,11 @@ fn docker(wanted: &Wanted, pinned: Option<&Version>, ctx: &Ctx) -> Result<Toolbo
         run::docker(&["pull", "-q", &format!("{image}:{tag}")], ctx)?;
     }
     match ask(&toolbox, wanted, ctx)? {
-        Some(version) => Ok(Toolbox { version, ..toolbox }),
+        Some((program, version)) => Ok(Toolbox {
+            program,
+            version,
+            ..toolbox
+        }),
         None => bail!(
             ToolMissing,
             "the Docker image {image}:{tag} has no {}",
@@ -349,12 +371,15 @@ fn docker(wanted: &Wanted, pinned: Option<&Version>, ctx: &Ctx) -> Result<Toolbo
     }
 }
 
-/// The version of the first program that is there.
-fn ask(toolbox: &Toolbox, wanted: &Wanted, ctx: &Ctx) -> Result<Option<Version>> {
+/// The first program that is there, and its version.
+fn ask(toolbox: &Toolbox, wanted: &Wanted, ctx: &Ctx) -> Result<Option<(String, Version)>> {
     let mut error = None;
     for name in wanted.programs {
         match Cmd::new(toolbox, name, ctx).arg("--version").output() {
-            Ok(text) => return Ok(wanted.read_version(&text)),
+            Ok(text) => {
+                let version = wanted.read_version(&text);
+                return Ok(version.map(|v| (name.to_string(), v)));
+            }
             Err(e) if e.kind() == crate::ErrorKind::Cancelled => return Err(e),
             Err(e) => error = Some(e),
         }

@@ -4,8 +4,11 @@ cd "$(dirname "$0")/../.."
 export DRAIN_CACHE=${DRAIN_CACHE:-$(mktemp -d)}
 log=$(mktemp -d)
 pids=""
-for t in ${*:-postgres:9.6 postgres:13 postgres:16 postgres:18}; do
-  (sh "ci/live/${t%%:*}.sh" "${t#*:}" >"$log/$t" 2>&1; echo $? >"$log/$t.code") &
+name() { echo "$1" | tr / _; }
+for t in ${*:-postgres:9.6 postgres:13 postgres:16 postgres:18 \
+  mysql:mysql:5.7 mysql:mysql:8.0 mysql:mysql:8.4 mysql:mariadb:10.6 mysql:mariadb:11.8 \
+  mongodb:4.4 mongodb:7 mongodb:8 redis:redis:6 redis:redis:7 redis:redis:8 redis:valkey/valkey:8 redis:valkey/valkey:9}; do
+  (sh "ci/live/${t%%:*}.sh" "${t#*:}" >"$log/$(name "$t")" 2>&1; echo $? >"$log/$(name "$t").code") &
   pids="$pids $!"
 done
 wait $pids

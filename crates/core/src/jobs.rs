@@ -260,6 +260,7 @@ pub fn backup(settings: &Settings, ctx: &Ctx) -> Result<Backup> {
     let source = source_of(settings)?;
     let engine = engine::open(&source, settings, settings.incremental, ctx)?;
     let info = engine.info()?;
+    let kind = info.kind.unwrap_or(source.kind);
     let mut parts = engine.parts()?;
     if parts.is_empty() {
         bail!(NotFound, "{source} has no databases to back up");
@@ -299,7 +300,7 @@ pub fn backup(settings: &Settings, ctx: &Ctx) -> Result<Backup> {
         .filter(|r| r.name == name)
         .max_by_key(|r| r.time());
     if let Some(last) = &last {
-        if last.engine != source.kind.as_str() {
+        if !Kind::from_name(&last.engine).is_some_and(|k| k.fits(kind)) {
             let e = err!(
                 Conflict,
                 "the backups {name} there are of {}, not of {}",
@@ -321,7 +322,7 @@ pub fn backup(settings: &Settings, ctx: &Ctx) -> Result<Backup> {
         name,
         id: id_of(time),
         incremental: settings.incremental,
-        engine: source.kind.to_string(),
+        engine: kind.to_string(),
         version: info.version,
         source: source.to_string(),
         parts: Vec::new(),
@@ -1017,6 +1018,7 @@ pub fn check(settings: &Settings, ctx: &Ctx) -> Result<Check> {
     let source = source_of(settings)?;
     let engine = engine::open(&source, settings, settings.incremental, ctx)?;
     let Info {
+        kind,
         version,
         tls,
         size,
@@ -1028,7 +1030,7 @@ pub fn check(settings: &Settings, ctx: &Ctx) -> Result<Check> {
         places.push((url.expose().to_string(), open.catalog.runs.len()));
     }
     Ok(Check {
-        engine: source.kind.to_string(),
+        engine: kind.unwrap_or(source.kind).to_string(),
         source: source.to_string(),
         version,
         tls,

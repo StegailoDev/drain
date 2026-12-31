@@ -29,6 +29,7 @@ mod incremental;
 mod index;
 mod jobs;
 mod json;
+mod net;
 mod place;
 mod prune;
 mod seal;

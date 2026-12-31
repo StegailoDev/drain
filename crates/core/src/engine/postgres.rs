@@ -1,7 +1,7 @@
 //! PostgreSQL. The URL goes to its own programs almost as it is, so everything that
 //! libpq can do works: all kinds of TLS, several hosts, sockets, services, GSS.
 
-use super::{Engine, Info, choose, supports};
+use super::{Engine, Info, choose, pack, supports};
 use crate::ErrorKind;
 use crate::catalog::Part;
 use crate::codec::broken;
@@ -13,9 +13,7 @@ use crate::sys::{self, TempDir};
 use crate::tools::{self, Cmd, Toolbox, Version, Wanted};
 use crate::tunnel::Tunnel;
 use std::cell::OnceCell;
-use std::fs;
 use std::io::{Read, Write};
-use std::path::Path;
 
 /// Parameters that libpq takes from a URL. Libraries have others, on which it fails.
 const PARAMS: &[&str] = &[
@@ -488,6 +486,7 @@ impl Engine for Postgres {
             }
         };
         Ok(Info {
+            kind: None,
             version,
             tls,
             size: self.query(None, sizes).ok().and_then(|n| n.parse().ok()),
@@ -643,25 +642,6 @@ impl Engine for Postgres {
 
 fn literal(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
-}
-
-/// All files in a directory, in the same order and with the same times whenever.
-fn pack(dir: &Path, out: &mut dyn Write) -> Result<()> {
-    let mut names: Vec<_> = fs::read_dir(dir)?
-        .flatten()
-        .map(|e| e.file_name())
-        .collect();
-    // The table of contents first, by which this is recognized.
-    names.sort_by_key(|n| (n != "toc.dat", n.clone()));
-    let mut tar = tar::Builder::new(out);
-    for name in names {
-        let mut file = fs::File::open(dir.join(&name))?;
-        let mut header = tar::Header::new_gnu();
-        header.set_size(file.metadata()?.len());
-        header.set_mode(0o600);
-        tar.append_data(&mut header, &name, &mut file)?;
-    }
-    Ok(tar.into_inner()?.flush()?)
 }
 
 #[cfg(test)]

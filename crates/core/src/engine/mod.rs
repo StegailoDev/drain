@@ -1,6 +1,9 @@
 //! What drain does with each kind of database.
 
+mod mongodb;
+mod mysql;
 mod postgres;
+mod redis;
 #[cfg(feature = "sqlite")]
 mod sqlite;
 
@@ -9,11 +12,15 @@ use crate::error::{Result, bail};
 use crate::event::Ctx;
 use crate::settings::{Settings, Tools};
 use crate::source::{Kind, Source};
+use std::fs;
 use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 
 /// What a database says about itself.
 #[derive(Clone, Debug, Default)]
 pub struct Info {
+    /// If it is not the one in the URL.
+    pub kind: Option<Kind>,
     pub version: String,
     /// How the connection is protected, if there is one.
     pub tls: Option<String>,
@@ -46,11 +53,17 @@ pub fn open(
     ctx: &Ctx,
 ) -> Result<Box<dyn Engine>> {
     match source.kind {
+        Kind::Mysql | Kind::Mariadb => Ok(Box::new(mysql::Mysql::new(source, settings, ctx)?)),
+        Kind::Mongodb => Ok(Box::new(mongodb::Mongodb::new(
+            source, settings, repeatable, ctx,
+        )?)),
+        Kind::Redis | Kind::Valkey => Ok(Box::new(redis::Redis::new(source, settings, ctx)?)),
         Kind::Postgres => Ok(Box::new(postgres::Postgres::new(
             source, settings, repeatable, ctx,
         )?)),
         #[cfg(feature = "sqlite")]
         Kind::Sqlite => Ok(Box::new(sqlite::Sqlite::new(source, settings, ctx)?)),
+        #[cfg(not(feature = "sqlite"))]
         kind => bail!(Usage, "this drain was built without {kind}"),
     }
 }
@@ -94,4 +107,31 @@ fn choose<'a>(kind: Kind, wanted: Option<&str>, formats: &[&'a str]) -> Result<&
             formats.join(", ")
         ),
     }
+}
+
+/// Puts all files of a directory into a tar that only depends on their contents.
+fn pack(dir: &Path, out: &mut dyn Write) -> Result<()> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut dirs = vec![PathBuf::new()];
+    while let Some(sub) = dirs.pop() {
+        for entry in fs::read_dir(dir.join(&sub))?.flatten() {
+            let list = if entry.file_type()?.is_dir() {
+                &mut dirs
+            } else {
+                &mut files
+            };
+            list.push(sub.join(entry.file_name()));
+        }
+    }
+    // Dumps of PostgreSQL are recognized by their table of contents.
+    files.sort_by_key(|f| (f.as_os_str() != "toc.dat", f.clone()));
+    let mut tar = tar::Builder::new(out);
+    for path in files {
+        let mut file = fs::File::open(dir.join(&path))?;
+        let mut header = tar::Header::new_gnu();
+        header.set_size(file.metadata()?.len());
+        header.set_mode(0o600);
+        tar.append_data(&mut header, &path, &mut file)?;
+    }
+    Ok(tar.into_inner()?.flush()?)
 }

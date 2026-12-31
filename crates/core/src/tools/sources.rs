@@ -97,7 +97,7 @@ pub fn download(
         }
         Kind::Mongodb => {
             let url = "https://downloads.mongodb.org/tools/db/full.json";
-            archive = Some(mongo(&fetch::text(url, &cache, ctx)?, pinned)?);
+            archive = Some(mongo(&fetch::text(url, &cache, ctx)?, wanted, pinned)?);
             let roots = ["libc6", "libgssapi-krb5-2", "libssl3t64", "zlib1g"];
             (roots.map(String::from).to_vec(), Vec::new())
         }
@@ -125,7 +125,11 @@ pub fn download(
 }
 
 /// Address, SHA-256 and version of the newest Database Tools.
-fn mongo(feed: &str, pinned: Option<&Version>) -> Result<(String, String, String)> {
+fn mongo(
+    feed: &str,
+    wanted: &Wanted,
+    pinned: Option<&Version>,
+) -> Result<(String, String, String)> {
     let feed: serde_json::Value =
         serde_json::from_str(feed).map_err(|e| err!(Corrupt, "the list of MongoDB: {e}"))?;
     // They run with newer libraries too.
@@ -141,7 +145,10 @@ fn mongo(feed: &str, pinned: Option<&Version>) -> Result<(String, String, String
         };
         // Trial versions have letters.
         if text.contains(|c: char| c.is_ascii_alphabetic())
-            || pinned.is_some_and(|p| !version.starts_with(p))
+            || match pinned {
+                Some(pinned) => !version.starts_with(pinned),
+                None => wanted.rank(&version).is_none(),
+            }
         {
             continue;
         }
