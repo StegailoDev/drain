@@ -9,7 +9,7 @@ STARTED=""
 FAILED=0
 
 cleanup() {
-  for c in $STARTED; do docker rm -f "$c" >/dev/null 2>&1 || true; done
+  for c in $STARTED; do docker rm -f -v "$c" >/dev/null 2>&1 || true; done
   rm -rf "${WORK:?}"
 }
 trap cleanup EXIT

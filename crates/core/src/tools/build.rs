@@ -177,10 +177,29 @@ fn build_mariadb(source: &Path, target: &Path, ctx: &Ctx) -> Result<()> {
         "-DWITHOUT_SERVER=ON",
         "-DCMAKE_BUILD_TYPE=Release",
     ]);
-    cmake.args(["-DWITH_UNIT_TESTS=OFF", "-DINSTALL_MYSQLTESTDIR="]);
+    cmake.arg("-DWITH_UNIT_TESTS=OFF");
     cmake.arg(format!("-DCMAKE_INSTALL_PREFIX={}", target.display()));
     run::run(cmake.current_dir(source), ctx)?;
+    // Only these: some of the other parts need the server.
+    let programs = ["mariadb", "mariadb-dump"];
+    let logins = ["client_ed25519", "caching_sha2_password", "dialog"];
     let mut make = Command::new("cmake");
-    make.args(["--build", "out", "--target", "install", &jobs()]);
-    run::run(make.current_dir(source), ctx)
+    make.args(["--build", "out", &jobs(), "--target"]);
+    make.args(programs).args(logins);
+    run::run(make.current_dir(source), ctx)?;
+    // Where the programs look for them.
+    let (bin, plugins) = (target.join("bin"), target.join("lib/plugin"));
+    let copy = |from: PathBuf, to: PathBuf| fs::copy(&from, to).context(from.display());
+    fs::create_dir_all(&bin).context(bin.display())?;
+    fs::create_dir_all(&plugins).context(plugins.display())?;
+    for name in programs {
+        copy(source.join("out/client").join(name), bin.join(name))?;
+    }
+    for name in logins.map(|name| format!("{name}.so")) {
+        copy(
+            source.join("out/libmariadb").join(&name),
+            plugins.join(name),
+        )?;
+    }
+    Ok(())
 }

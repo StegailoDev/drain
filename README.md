@@ -37,10 +37,10 @@ drain dump    mysql://root@db/shop shop.sql.zst           # just a dump
 
 | | full backup | as SQL | drain has been tried with |
 |---|---|---|---|
-| PostgreSQL | `custom`, `directory`, `tar`, `basebackup` | `sql` | 9.6, 13, 16, 18 |
-| MySQL | | `sql` | 5.7, 8.0, 8.4 |
-| MariaDB | | `sql` | 10.6, 11.8 |
-| MongoDB | `archive`, `bson` | | 4.0, 4.4, 7, 8 |
+| PostgreSQL | `custom`, `directory`, `tar`, `basebackup` | `sql` | 9.6, 13, 16, 18, 19 |
+| MySQL | | `sql` | 5.7, 8.0, 8.4, 9 |
+| MariaDB | | `sql` | 10.6, 11.8, 12 |
+| MongoDB | `archive`, `bson` | | 4.0, 4.4, 7, 8, 9 |
 | SQLite | `db` | `sql` | built in |
 | Redis | `rdb` | `resp` | 6, 7, 8 |
 | Valkey | `rdb` | `resp` | 8, 9 |

@@ -531,7 +531,14 @@ impl Engine for Postgres {
         let s = &self.settings;
         match part.format.as_str() {
             "globals" => {
-                let cmd = self.command(toolbox, "pg_dumpall", "--dbname", None);
+                let mut cmd = self.command(toolbox, "pg_dumpall", "--dbname", None);
+                // Clouds do not let anybody read these.
+                let readable = "SELECT has_table_privilege('pg_authid', 'SELECT')";
+                if self.query(None, readable)? != "t" {
+                    self.ctx
+                        .warn("the user may not read the passwords of roles, so they are left out");
+                    cmd = cmd.arg("--no-role-passwords");
+                }
                 return cmd.args(["-w", "--globals-only"]).write_to(out);
             }
             "basebackup" => {

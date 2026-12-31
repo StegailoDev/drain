@@ -46,8 +46,8 @@ The parameters of the URL go to libpq, so all that it knows works: several hosts
 * `directory` is the only format that is written by several `--jobs` at once.
 * `basebackup` copies all files of the server with `pg_basebackup`. The user needs the
   `REPLICATION` right. It is restored into a directory, not into a running server.
-* `--globals` adds roles and tablespaces. Without the rights of a superuser, their passwords
-  are left out.
+* `--globals` adds roles and tablespaces. If the user may not read their passwords, as in most
+  clouds, drain says so and leaves them out.
 * `--replace` drops all schemas of the database first. This and the restore are one
   transaction, so if it fails, the old data is still there. With several `--jobs`, it is not.
 
@@ -69,7 +69,8 @@ The parameters of the URL go to libpq, so all that it knows works: several hosts
 * `--globals` adds users and roles, which are in the database `admin`.
 * `--replace` drops the collections that are in the backup. Others stay.
 * A sharded cluster is read through `mongos` and is not a snapshot of one moment.
-* If the user is not in the database `admin`, add `?authSource=…`.
+* As everywhere with MongoDB, the database in the URL is also where the user is looked for. If
+  that is another one, add it: `mongodb://user@host/shop?authSource=admin`.
 
 ## SQLite
 

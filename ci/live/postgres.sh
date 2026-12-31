@@ -81,6 +81,12 @@ SQL
   works "one with an odd name" "$DRAIN" restore "$WORK/all" "$U/odd2" --database "odd na/me"
   fails "several into one" usage "$DRAIN" restore "$WORK/all" "$U/one" --replace
 
+  sql -c "CREATE ROLE plain_user LOGIN PASSWORD 'p'" -c "CREATE DATABASE own OWNER plain_user" >/dev/null
+  P=$(echo "$U" | sed 's#//[^@]*@#//plain_user:p@#')
+  works "roles without the right to read passwords" "$DRAIN" backup "$P/own" "$WORK/own" --globals --compress none
+  grep -q "CREATE ROLE plain_user" "$WORK"/own/*globals* && ! grep -q "PASSWORD '" "$WORK"/own/*globals* &&
+    ok "roles, no passwords" || bad "roles, no passwords"
+
   works "only one table" "$DRAIN" dump "$U/shop" "$WORK/plain.sql" --table plain
   grep -q 'app.items' "$WORK/plain.sql" && bad "other tables too" || ok "only that"
   if [ "$1" != 9.6 ]; then
@@ -112,15 +118,15 @@ SQL
 
   # Killed in the middle.
   sql -d shop -c "CREATE TABLE big AS SELECT i, repeat(md5(i::text), 20) FROM generate_series(1, 600000) i"
-  # After it has connected, and long before it is done.
   "$DRAIN" backup "$U/shop" "$WORK/cut" --incremental --compress zstd:19 >/dev/null 2>&1 &
   pid=$!
   until_ok 20 sh -c 'ps ax -o args | grep -v grep | grep -q "pg_dump.*/shop"'
   ps ax -o args | grep -v grep | grep pg_dump | grep -q 'p@ss\|p%40ss' && bad "the password is visible" || ok "no password in ps"
-  docker exec "$C" psql -U postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name='drain'" >/dev/null
+  # While it reads the big table, which takes longer than a second.
+  until_ok 20 sh -c "docker exec $C psql -U postgres -Atc \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE 'COPY public.big%'\" | grep -q t"
   if wait $pid; then bad "was too fast to be stopped"; else ok "a lost connection is an error"; fi
   [ -z "$(find "$WORK/cut" -type f 2>/dev/null)" ] && ok "and leaves no files" || bad "and leaves files"
-  docker rm -f "$C" >/dev/null
+  docker rm -f -v "$C" >/dev/null
 }
 
 for v in "$@"; do test_version "$v"; done

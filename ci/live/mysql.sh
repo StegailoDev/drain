@@ -21,7 +21,7 @@ USE shop;
 CREATE TABLE n(i int PRIMARY KEY);
 INSERT INTO n VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9);
 CREATE TABLE items(id int AUTO_INCREMENT PRIMARY KEY, name varchar(200), data varbinary(100), at timestamp NULL, INDEX(name));
-INSERT INTO items(name, data, at) SELECT CONCAT(MD5(a.i*10000+b.i*1000+c.i*100+d.i*10+e.i), '\n''"\\ й 😀'), UNHEX(MD5(e.i)), '2024-01-02 03:04:05'
+INSERT INTO items(name, data, at) SELECT CONCAT(SHA2(a.i*10000+b.i*1000+c.i*100+d.i*10+e.i, 256), '\n''"\\ й 😀'), UNHEX(SHA2(e.i, 256)), '2024-01-02 03:04:05'
   FROM n a, n b, n c, n d, n e WHERE a.i < 5;
 CREATE VIEW v AS SELECT count(*) AS c FROM items;
 DELIMITER //
@@ -34,7 +34,7 @@ CREATE USER plain@'%' IDENTIFIED BY 'x';
 GRANT SELECT, SHOW VIEW, TRIGGER ON shop.* TO plain@'%';
 SQL
 sum() {
-  sql "$1" -e "SET SESSION group_concat_max_len=100000000; SELECT MD5(GROUP_CONCAT(CONCAT_WS('|',id,name,HEX(data),at) ORDER BY id)) FROM items; SELECT c, f(21) FROM v;
+  sql "$1" -e "SET SESSION group_concat_max_len=100000000; SELECT SHA2(GROUP_CONCAT(CONCAT_WS('|',id,name,HEX(data),at) ORDER BY id), 256) FROM items; SELECT c, f(21) FROM v;
     SELECT count(*) FROM information_schema.triggers WHERE trigger_schema='$1'; SELECT count(*) FROM information_schema.events WHERE event_schema='$1';
     SELECT count(*) FROM information_schema.routines WHERE routine_schema='$1'; SELECT default_collation_name FROM information_schema.schemata WHERE schema_name='$1'"
 }

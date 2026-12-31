@@ -37,10 +37,10 @@
 	});
 
 	const DATABASES = [
-		['PostgreSQL', '9.6 to 18', 'custom, directory, tar, basebackup', 'sql'],
-		['MySQL', '5.7 to 8.4', '', 'sql'],
-		['MariaDB', '10.6 to 11.8', '', 'sql'],
-		['MongoDB', '4.0 to 8', 'archive, bson', ''],
+		['PostgreSQL', '9.6 to 19', 'custom, directory, tar, basebackup', 'sql'],
+		['MySQL', '5.7 to 9', '', 'sql'],
+		['MariaDB', '10.6 to 12', '', 'sql'],
+		['MongoDB', '4.0 to 9', 'archive, bson', ''],
 		['SQLite', '3', 'db', 'sql'],
 		['Redis', '6 to 8', 'rdb', 'resp'],
 		['Valkey', '8 and 9', 'rdb', 'resp']
