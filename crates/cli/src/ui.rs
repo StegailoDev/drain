@@ -181,7 +181,7 @@ impl Ui {
                 "removed"
             };
             let n = p.runs.len();
-            text + &format!("{n} backups {what} from {}, {}", p.place, human(p.bytes))
+            text + &format!("{} {what} from {}, {}", backups(n), p.place, human(p.bytes))
         });
     }
 
@@ -255,7 +255,7 @@ impl Ui {
                 row("dump", &format!("{what} ({})", part.format));
             }
             for (place, runs) in &c.places {
-                row("place", &format!("{place}, {runs} backups"));
+                row("place", &format!("{place}, {}", backups(*runs)));
             }
             text
         });
@@ -274,6 +274,10 @@ impl Ui {
         let json = json!({ "public": public, "private": private });
         self.result("keygen", &json.to_string(), || public.to_string());
     }
+}
+
+fn backups(n: usize) -> String {
+    format!("{n} {}", if n == 1 { "backup" } else { "backups" })
 }
 
 fn removed(runs: &[Run]) -> String {

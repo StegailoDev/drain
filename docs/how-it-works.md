@@ -104,6 +104,9 @@ data that is stored among others. If that matters, use full backups.
 
 ## Limits
 
+* If a backup to S3 is interrupted, the storage keeps the parts of files that were on their
+  way. They are in no listing, but they take up room, and drain does not remove them. Give the
+  bucket a lifecycle rule that does, `AbortIncompleteMultipartUpload` after a few days.
 * No moments between backups: drain does not archive WAL or binlogs.
 * No snapshots of whole Redis clusters or sharded MongoDB clusters.
 * It has been tried on Linux and Windows, but not on macOS.

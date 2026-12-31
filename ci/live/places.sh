@@ -1,11 +1,13 @@
 #!/bin/sh
-# Backups in S3 and on another computer: ci/live/places.sh s3|ssh. Needs a static
-# drain, and for ssh a static dsync in $DSYNC.
+# Backups in S3 and on another computer: ci/live/places.sh s3|bucket|ssh. Needs a static
+# drain, and except for s3 a static dsync in $DSYNC. `bucket` uses the one named $BUCKET,
+# with the keys in AWS_ACCESS_KEY_ID and so on, and removes what it has stored there.
 . "$(dirname "$0")/common.sh"
 LABEL="place $1"
 W=/work
-start "place-$1" -v "$DRAIN:/bin/drain:ro" -v "${DSYNC:-/dev/null}:/bin/dsync:ro" --tmpfs $W debian:trixie-slim sh -c '
-  apt-get -qq update && apt-get -qq install -y python3-minimal libsqlite3-0 python3 openssh-server >/dev/null 2>&1
+start "place-$1" -v "$DRAIN:/bin/drain:ro" -v "${DSYNC:-/dev/null}:/bin/dsync:ro" \
+  -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_ENDPOINT_URL -e AWS_REGION --tmpfs $W debian:trixie-slim sh -c '
+  apt-get -qq update && apt-get -qq install -y ca-certificates python3-minimal libsqlite3-0 python3 openssh-server >/dev/null 2>&1
   mkdir -p /run/sshd ~/.ssh && ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519 && cp ~/.ssh/id_ed25519.pub ~/.ssh/authorized_keys
   printf "Host far\n  HostName 127.0.0.1\n  StrictHostKeyChecking accept-new\n" >~/.ssh/config
   /usr/sbin/sshd && touch /ready && sleep 600'
@@ -19,6 +21,10 @@ s3)
   place=s3://bucket/shop
   set -- --s3-endpoint http://127.0.0.1:9000 --s3-access-key test --s3-secret-key testtest1 --s3-region us-east-1
   until_ok 30 in_c python3 -c 'import socket; socket.create_connection(("127.0.0.1", 9000))'
+  ;;
+bucket)
+  place=s3://$BUCKET/drain-test-$$ && set --
+  trap 'docker exec "$C" sh -c "mkdir -p /none && dsync --delete /none/ $place/" || true; cleanup' EXIT
   ;;
 ssh) place=root@far:/backups/shop && set -- ;;
 esac

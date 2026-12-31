@@ -18,6 +18,8 @@ runs on ordinary pushes.
    DRAIN=$PWD/target/x86_64-unknown-linux-musl/debug/drain ci/live/run.sh
    ```
 
+   `ci/live/run.sh places:bucket` tries a real bucket, see `ci/live/places.sh`.
+
 4. Commit, tag and push:
 
    ```sh

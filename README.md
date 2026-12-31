@@ -74,6 +74,6 @@ has tried drain yet.
 
 The same pages are on the [website](https://drain.stegailo.com/).
 
-Files travel with [dsync](https://dsync.stegailo.com/). drain does not archive the
+drain has been tried with S3 of Railway (Tigris) and with Versity Gateway. Files travel with [dsync](https://dsync.stegailo.com/). drain does not archive the
 transaction log, so it restores a database as it was at the time of a backup, not at any
 moment between two of them.
