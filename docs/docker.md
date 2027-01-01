@@ -2,7 +2,7 @@
 
 `ghcr.io/stegailodev/drain` has drain and the programs of all databases: `pg_dump` 10 to 19,
 `mysqldump`, `mariadb-dump` and `mongodump`. Nothing is downloaded when it runs, so it also works in
-networks without internet. It is for Linux on x86-64 and ARM64, and about 64 MB to download.
+networks without internet. It is for Linux on x86-64 and ARM64, and about 70 MB to download.
 
 Like `pg_dump` in `docker run`, each command gets a container of its own, which is gone
 afterwards:

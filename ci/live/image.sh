@@ -22,7 +22,9 @@ round() { # WHAT FROM TO
 }
 
 for v in 9.6 13 16 19; do db "pg$v" -e POSTGRES_PASSWORD=x "postgres:$v-alpine"; done
-for v in 5.7 8.4 9; do db "mysql$v" -e MYSQL_ROOT_PASSWORD=x "mysql:$v"; done
+# This one is for x86-64 only.
+case $(uname -m) in x86_64) old=5.7 ;; *) old= ;; esac
+for v in $old 8.4 9; do db "mysql$v" -e MYSQL_ROOT_PASSWORD=x "mysql:$v"; done
 for v in 10.6 12; do db "mariadb$v" -e MARIADB_ROOT_PASSWORD=x "mariadb:$v"; done
 db mongo mongo:8
 db redis redis:8
@@ -38,7 +40,7 @@ for v in 9.6 13 16 19; do
   round "pg$v" "postgres://postgres:x@pg$v/postgres" "postgres://postgres:x@pg$v/copy"
   same "pg$v data" 7 "$(c "pg$v" 'psql -qAtU postgres -d copy -c "SELECT * FROM t"')"
 done
-for v in mysql5.7 mysql8.4 mysql9 mariadb10.6 mariadb12; do
+for v in ${old:+mysql$old} mysql8.4 mysql9 mariadb10.6 mariadb12; do
   case $v in mysql*) sql="mysql -h127.0.0.1 -uroot -px -N" ;; *) sql="mariadb -h127.0.0.1 -uroot -px -N" ;; esac
   until_ok 120 c $v "$sql -e 'select 1'"
   c $v "$sql -e 'CREATE DATABASE shop; CREATE TABLE shop.t AS SELECT 7 AS seven; CREATE DATABASE copy'" 2>/dev/null

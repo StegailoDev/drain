@@ -94,7 +94,8 @@ its own directory.
 1. **`system`**: what is installed.
 2. **`download`**: packages of the makers (PostgreSQL's apt repository, MySQL, MariaDB,
    MongoDB), unpacked into drain's cache. Checksums are compared. Nothing is
-   installed, and no root is needed. On Linux only.
+   installed, and no root is needed. On Linux only, and not for MySQL on ARM64, which has
+   no such packages.
 3. **`build`**: PostgreSQL and MariaDB, compiled from source. This needs `gcc` or `clang` and
    `make`, for MariaDB also `cmake`. On Linux and macOS.
 4. **`docker`**: the official image, run once.
