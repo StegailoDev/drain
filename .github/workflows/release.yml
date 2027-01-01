@@ -27,6 +27,8 @@ jobs:
                 '.packages[] | select(.name == $n) | .version == $v' ||
               { echo "::error::$package does not have version $version"; exit 1; }
           done
+          grep -qE '^[0-9a-f]{64}$' crates/cli/release-keys.txt ||
+            { echo "::error::there is no key for releases, see RELEASING.md"; exit 1; }
       - run: cargo test --workspace --locked
 
   build:
@@ -78,6 +80,7 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_KEY: ${{ secrets.RELEASE_KEY }}
         run: |
           ci/release-notes.sh "${GITHUB_REF_NAME#v}" >notes.md
           cd dist
@@ -85,6 +88,10 @@ jobs:
           sha256sum * >../SHA256SUMS
           for archive in *; do sha256sum "$archive" >"$archive.sha256"; done
           mv ../SHA256SUMS .
+          # `drain update` installs nothing without this signature.
+          (umask 077 && printf '%s\n' "$RELEASE_KEY" >"$RUNNER_TEMP/key")
+          ../ci/sign.sh sign "$RUNNER_TEMP/key" SHA256SUMS
+          rm "$RUNNER_TEMP/key"
           case $GITHUB_REF_NAME in *-*) pre=--prerelease ;; *) pre= ;; esac
           gh release create "$GITHUB_REF_NAME" * --verify-tag $pre \
             --title "drain ${GITHUB_REF_NAME#v}" --notes-file ../notes.md

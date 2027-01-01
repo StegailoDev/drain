@@ -2,6 +2,7 @@
 
 mod help;
 mod ui;
+mod update;
 
 use drain::{Cancel, Error, ErrorKind, Events, NAMES, Settings, ValueKind};
 use std::process::ExitCode;
@@ -52,7 +53,8 @@ fn main() -> ExitCode {
 }
 
 const COMMANDS: &[&str] = &[
-    "check", "backup", "list", "restore", "verify", "prune", "dump", "tools", "keygen", "guide",
+    "check", "backup", "list", "restore", "verify", "prune", "dump", "tools", "keygen", "update",
+    "guide",
 ];
 
 fn run(args: &[String], json: bool) -> Result<ExitCode> {
@@ -328,6 +330,14 @@ fn perform(command: &str, mut s: Settings, places: &[&str], ui: &ui::Ui) -> Resu
         "keygen" => {
             too_many(1, "drain keygen [FILE]")?;
             keygen(places.first().copied(), ui)?;
+        }
+        "update" => {
+            too_many(1, "drain update [X.Y.Z]")?;
+            ui.updated(&update::update(
+                places.first().copied(),
+                s.dry_run,
+                &s.cancel,
+            )?);
         }
         _ => ui::print_line(help::GUIDE.trim_end()),
     }

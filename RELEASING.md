@@ -1,7 +1,7 @@
 # Releasing
 
 Pushing a tag `vX.Y.Z` runs the tests, builds the static binaries and the C libraries for Linux,
-creates the GitHub release with its checksums, publishes the crates and updates the website. Nothing
+creates the GitHub release with its signed checksums, publishes the crates and updates the website. Nothing
 runs on ordinary pushes.
 
 ## Every release
@@ -18,7 +18,8 @@ runs on ordinary pushes.
    DRAIN=$PWD/target/x86_64-unknown-linux-musl/debug/drain ci/live/run.sh
    ```
 
-   `ci/live/run.sh places:bucket` tries a real bucket, see `ci/live/places.sh`.
+   `ci/live/run.sh places:bucket` tries a real bucket, see `ci/live/places.sh`, and
+   `ci/live/update.sh -` tries `drain update`.
 
 4. Commit, tag and push:
 
@@ -32,6 +33,12 @@ no such section, or a test or build fails. A version on crates.io can be yanked 
 
 ## Once, for a new repository
 
+* **The key for releases**: `ci/release-key.sh FILE` makes it, sets the secret `RELEASE_KEY` and
+  adds the public key to `crates/cli/release-keys.txt`. Without it there is no release. Keep the
+  file, away from GitHub: an installed drain only accepts updates that are signed with a key
+  it knows. To replace the key, run this again and commit the new public key, but go on
+  signing with the old one until most people have that version. If the key was stolen, remove
+  its line; then everybody has to install drain again.
 * **Secret `CARGO_REGISTRY_TOKEN`**: a crates.io API token allowed to publish new crates and
   updates. Without it the release is made but the crates are not published.
 * **Secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`**: the account that holds

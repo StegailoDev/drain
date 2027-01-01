@@ -11,6 +11,7 @@ drain prune   PLACE… --keep N     remove old backups
 drain dump    DATABASE [FILE]     write one dump, as in shop.sql.zst, or to stdout
 drain tools                       show which pg_dump, mysqldump, … are there
 drain keygen  [FILE]              make a pair of keys for --encrypt-to
+drain update  [X.Y.Z]             install the latest version of drain, or another one
 drain guide                       a short guide for language models
 ```
 
@@ -79,6 +80,8 @@ A backup stays if any of these wants it. Without them, all stay. The newest one 
 and of the same kind: `--incremental --keep 14` never removes a full backup. `drain prune`
 does the same for all names and both kinds. With `-n` it only shows what it would remove.
 
+Both also remove what backups have left that were [killed](how-it-works.md#after-an-interruption).
+
 Days begin at midnight UTC.
 
 ## How it is done
@@ -113,6 +116,34 @@ and everything is stored again.
 | `--remote-dsync PATH` | where `dsync` is on the other computer |
 | `--connections N` | |
 | `--bwlimit RATE` | such as `20M` bytes a second |
+
+The other computer needs [dsync](https://dsync.stegailo.com/) 0.6 or later. For S3 and directories,
+nothing has to be installed.
+
+## Updating
+
+```sh
+drain update            # install the latest version
+drain update -n         # is there a newer one?
+drain update 0.2.0      # exactly this one, which may also be older
+```
+
+drain downloads the release and replaces itself only if all of this is right:
+
+1. The list of checksums is signed with the key for releases. Its public part is in the program
+   that is installed already, so a changed website or release is not enough to fool it.
+2. The list names the version and the kind of computer that were asked for, and the SHA-256 of
+   the archive is the one in the list.
+3. The new program starts here, and says that it is this version.
+
+The last step is a single change of names. If anything fails before, or if you press Ctrl-C, the
+old program stays as it was. Backups that are running go on with the old version. Without a
+version, drain never installs an older one.
+
+Where you may not write, such as in `/usr/local/bin`, use `sudo`. There are releases for Linux on
+x86-64 and ARM64. Elsewhere, use `cargo install drain-cli --locked`.
+
+drain never looks for updates by itself.
 
 ## Files with options
 

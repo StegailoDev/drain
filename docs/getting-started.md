@@ -8,6 +8,9 @@ On Linux:
 curl -fsSL https://drain.stegailo.com/install.sh | sh
 ```
 
+Later, `drain update` replaces it with the [latest version](cli.md#updating), after checking its
+signature.
+
 On Windows and macOS, with [Rust](https://rustup.rs) and a C compiler:
 
 ```sh

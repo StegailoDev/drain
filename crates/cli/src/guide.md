@@ -6,7 +6,7 @@ Redis and Valkey. One command does one thing and ends. It never asks, and never 
 ## Rules
 
 1. Add `--json` to every command. Each line of stdout is an object with `event`. The last
-   one is the result (`check`, `backup`, `run`, `restore`, `verify`, `prune`, `dump`) or
+   one is the result (`check`, `backup`, `run`, `restore`, `verify`, `prune`, `dump`, `update`) or
    `{"event":"error","code":…,"message":…,"hint":…}`.
 2. Trust the exit status: 0 done, 1 failed, 2 wrong usage, 23 some places have no backup.
 3. Do not put passwords into commands. Use `env:NAME` or `file:PATH` in their place:
@@ -37,6 +37,9 @@ drain restore 's3://backups/shop#20261231T030000Z' out/    # the dump itself, as
 - Several options, every time the same: write them into a file, one `name value` per line
   without dashes, and use `--config FILE`.
 - Regular backups: a line in the crontab, or a systemd timer.
+
+- `drain update` replaces drain itself. Only run it if the user wants that; `drain update -n`
+  tells whether there is a newer version.
 
 ## Error codes
 

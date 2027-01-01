@@ -33,6 +33,7 @@ Usage:
   drain dump    DATABASE [FILE]     write one dump, as in shop.sql.zst, or to stdout
   drain tools                       show which pg_dump, mysqldump, … are there
   drain keygen  [FILE]              make a pair of keys for --encrypt-to
+  drain update  [X.Y.Z]             install the latest version of drain, or another one
   drain guide                       a short guide for language models
 
 DATABASE:
@@ -78,6 +79,7 @@ What is kept (without these, everything is):
       --weekly N  --monthly N  --yearly N
       --keep-for TIME      all that are not older than 30d, 12w, 1y
   -n, --dry-run            prune: only show what would be removed
+                           update: only tell whether there is a newer version
 
 How it is done:
       --replace            restore over data that is there

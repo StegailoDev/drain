@@ -2,6 +2,7 @@
 //! of it is on stdout, one object per line.
 
 use crate::Failure;
+use crate::update::Update;
 use drain::{Backup, Check, Event, Pruned, Restored, Run, Tool, Verified};
 use serde_json::json;
 use std::fmt::Write as _;
@@ -268,6 +269,18 @@ impl Ui {
             false if !self.output.quiet => self.line(&human(bytes)),
             false => {}
         }
+    }
+
+    pub fn updated(&self, u: &Update) {
+        let (from, to, path) = (u.from, &u.to, u.path.display().to_string());
+        let json = json!({ "installed": from, "version": to, "updated": u.updated, "path": path });
+        self.result("update", &json.to_string(), || {
+            match (u.available(), u.updated) {
+                (false, _) => format!("drain {from} is up to date"),
+                (true, false) => format!("drain {to} is available, this is {from}\n{}", u.notes()),
+                (true, true) => format!("drain {from} -> {to} in {path}\n{}", u.notes()),
+            }
+        });
     }
 
     pub fn keys(&self, public: &str, private: Option<&str>) {

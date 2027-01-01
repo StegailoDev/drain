@@ -38,6 +38,7 @@ fields and events may be added, so ignore what you do not know.
 | `prune` | `drain prune`: one for each place | `place`, `runs`, `bytes` |
 | `dump` | the last line of `drain dump` | `bytes` |
 | `tool` | `drain tools`: one for each program | `engine`, `program`, `version`, `path`, `own` |
+| `update` | the last line of `drain update` | `installed` (the version before), `version` (the latest, or the one you asked for), `updated`, `path` |
 | `error` | the last line, if it failed | `code`, `message`, `hint` |
 
 ```json

@@ -53,6 +53,8 @@ Linux, x86-64 or ARM64:
 curl -fsSL https://drain.stegailo.com/install.sh | sh
 ```
 
+Later, `drain update` installs the latest version, if its signature is right.
+
 Windows and macOS, or anywhere else with a Rust toolchain and a C compiler:
 
 ```sh
