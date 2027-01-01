@@ -293,6 +293,56 @@ pub fn all(ctx: &Ctx) -> Result<Vec<Tool>> {
     Ok(found)
 }
 
+/// Downloads programs, or builds them if the settings say so, before they are needed.
+/// `name` is `postgres`, or `postgres:16` for one version.
+pub fn get(name: &str, settings: &Settings, ctx: &Ctx) -> Result<Tool> {
+    let (engine, version) = match name.split_once(':') {
+        Some((engine, version)) => (engine, Some(version)),
+        None => (name, None),
+    };
+    let programs: &[&str] = match Kind::from_name(engine) {
+        Some(Kind::Postgres) => &["pg_dump"],
+        Some(Kind::Mysql) => &["mysqldump"],
+        Some(Kind::Mariadb) => &["mariadb-dump"],
+        Some(Kind::Mongodb) => &["mongodump"],
+        Some(kind) => bail!(Usage, "{kind} needs no programs"),
+        None => {
+            let e = err!(Usage, "{engine} is no database that needs programs");
+            return Err(e.with_hint("postgres, mysql, mariadb or mongodb, as in postgres:16"));
+        }
+    };
+    let Some(kind) = Kind::from_name(engine) else {
+        bail!(Usage, "{engine} is no database");
+    };
+    let pinned = version
+        .map(|v| Version::find(v).ok_or_else(|| err!(Usage, "{name} has no version")))
+        .transpose()?;
+    let wanted = Wanted {
+        kind,
+        programs,
+        server: None,
+    };
+    let rank = |version: &Version| match &pinned {
+        Some(pinned) => version.starts_with(pinned).then_some(0),
+        None => wanted.rank(version),
+    };
+    let from = match settings.tools {
+        Tools::Build => Tools::Build,
+        _ => Tools::Download,
+    };
+    let toolbox = own(&wanted, &rank, pinned.as_ref(), from, ctx)?;
+    let Home::Directory(dir) = &toolbox.home else {
+        bail!(Other, "{name} is not on this computer");
+    };
+    Ok(Tool {
+        engine: kind.as_str(),
+        path: program(dir, &toolbox.program).unwrap_or_else(|| dir.clone()),
+        program: toolbox.program,
+        version: toolbox.version.to_string(),
+        own: true,
+    })
+}
+
 /// The best of those that are in `dirs`.
 fn installed(
     wanted: &Wanted,
@@ -363,14 +413,24 @@ fn own(
     // ones for it are there already.
     let server = wanted.server.as_ref().map_or((0, 0), Version::series);
     let settled = store.join(format!("{kind}for-{}.{}", server.0, server.1));
-    if let Ok(toolbox) = installed(wanted, rank, &there(), ctx)
+    let usable = installed(wanted, rank, &there(), ctx).ok();
+    if let Some(toolbox) = &usable
         && (rank(&toolbox.version) == Some(0) || settled.exists())
     {
-        return Ok(toolbox);
+        return Ok(toolbox.clone());
     }
-    let dir = match from {
-        Tools::Build => build::build(wanted, pinned, &store, &kind, ctx)?,
-        _ => sources::download(wanted, pinned, &store, &kind, ctx)?,
+    let got = match from {
+        Tools::Build => build::build(wanted, pinned, &store, &kind, ctx),
+        _ => sources::download(wanted, pinned, &store, &kind, ctx),
+    };
+    let dir = match (got, usable) {
+        (Ok(dir), _) => dir,
+        // Perhaps there is no internet. Then the second best will do.
+        (Err(e), Some(toolbox)) if e.kind() != crate::ErrorKind::Cancelled => {
+            ctx.info(format!("cannot get better programs: {e}"));
+            return Ok(toolbox);
+        }
+        (Err(e), _) => return Err(e),
     };
     let toolbox = installed(wanted, rank, &[dir.join("bin")], ctx)?;
     if pinned.is_none() {
@@ -469,6 +529,8 @@ fn directories(kind: Kind) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::split_paths(&path)
         .filter(|d| d.is_absolute())
         .collect();
+    // For images that bring several versions along, see the Dockerfile.
+    let ours = (!cfg!(windows)).then_some("/usr/lib/drain/*/bin");
     // `*` stands for one version.
     let usual: &[&str] = match (kind, cfg!(windows)) {
         (Kind::Postgres, true) => &["C:/Program Files/PostgreSQL/*/bin"],
@@ -496,7 +558,7 @@ fn directories(kind: Kind) -> Vec<PathBuf> {
         ],
         _ => &[],
     };
-    for pattern in usual {
+    for pattern in usual.iter().copied().chain(ours) {
         let Some((before, after)) = pattern.split_once('*') else {
             dirs.push(pattern.into());
             continue;

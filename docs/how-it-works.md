@@ -102,6 +102,9 @@ its own directory.
 `drain tools` lists what is there. `drain check` tells which one a backup would use. SQLite, Redis and
 Valkey need none.
 
+`drain tools postgres:16 mysql` gets them in advance, for computers that later have no internet. The
+[Docker image](docker.md) has all of them.
+
 They are kept in `~/.cache/drain`, on Windows in `%LOCALAPPDATA%\drain`, or in
 `DRAIN_CACHE`. You can delete it.
 

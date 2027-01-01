@@ -1,8 +1,8 @@
 # Releasing
 
 Pushing a tag `vX.Y.Z` runs the tests, builds the static binaries and the C libraries for Linux,
-creates the GitHub release with its signed checksums, publishes the crates and updates the website. Nothing
-runs on ordinary pushes.
+creates the GitHub release with its signed checksums, publishes the Docker image and the crates,
+and updates the website. Nothing runs on ordinary pushes.
 
 ## Every release
 
@@ -19,7 +19,8 @@ runs on ordinary pushes.
    ```
 
    `ci/live/run.sh places:bucket` tries a real bucket, see `ci/live/places.sh`, and
-   `ci/live/update.sh -` tries `drain update`.
+   `ci/live/update.sh -` tries `drain update`. `ci/image.sh DRAIN drain:test` builds the Docker
+   image, and `ci/live/image.sh drain:test` tries it.
 
 4. Commit, tag and push:
 
@@ -39,6 +40,8 @@ no such section, or a test or build fails. A version on crates.io can be yanked 
   it knows. To replace the key, run this again and commit the new public key, but go on
   signing with the old one until most people have that version. If the key was stolen, remove
   its line; then everybody has to install drain again.
+* **The Docker image** needs no secret. After the first release, make it public: on GitHub,
+  Packages → `drain` → Package settings → Change visibility.
 * **Secret `CARGO_REGISTRY_TOKEN`**: a crates.io API token allowed to publish new crates and
   updates. Without it the release is made but the crates are not published.
 * **Secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`**: the account that holds

@@ -104,7 +104,7 @@ drain dump mongodb://app@db/shop | wc -c`,
 const FAQ = [
 	[
 		'Do I need pg_dump or mysqldump on the computer?',
-		'No. If a fitting version is installed, drain uses it. If not, on Linux it downloads the packages of the database’s makers into its own cache, or compiles them. Elsewhere, and if nothing else works, it runs them in Docker.'
+		'No. If a fitting version is installed, drain uses it. If not, on Linux it downloads the packages of the database’s makers into its own cache, or compiles them. Elsewhere, and if nothing else works, it runs them in Docker. The Docker image ghcr.io/stegailodev/drain has all of them.'
 	],
 	[
 		'Can I restore a backup without drain?',

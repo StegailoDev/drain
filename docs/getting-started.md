@@ -17,6 +17,8 @@ On Windows and macOS, with [Rust](https://rustup.rs) and a C compiler:
 cargo install drain-cli
 ```
 
+Or use [the Docker image](docker.md).
+
 You need nothing else. If the programs of your database are missing, drain
 [gets them](how-it-works.md#where-the-tools-come-from).
 

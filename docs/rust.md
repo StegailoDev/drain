@@ -29,7 +29,7 @@ fn main() -> Result<(), drain::Error> {
 * `Settings::set("compress", "zstd:12")` takes the names of the [options](cli.md), for settings
   that come from a file or a form. `Settings::read` takes a whole
   [file](cli.md#files-with-options). `drain::NAMES` lists all names.
-* `backup`, `restore`, `list`, `verify`, `prune`, `check`, `dump`, `dump_to` and `tools` do what
+* `backup`, `restore`, `list`, `verify`, `prune`, `check`, `dump`, `dump_to`, `tools` and `get_tools` do what
   the commands of the same names do, once. drain has no schedule: call it when you want a
   backup.
 * The library never prints and never asks. Install an `Events` handler to see warnings and

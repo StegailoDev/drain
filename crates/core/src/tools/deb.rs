@@ -279,7 +279,7 @@ fn unpack_deb(deb: &[u8], tree: &Path) -> Result<()> {
     Err(damaged())
 }
 
-/// Unpacks programs and libraries, and leaves out the rest.
+/// Unpacks programs, libraries and their licenses, and leaves out the rest.
 fn unpack(data: impl Read, tree: &Path, strip: usize) -> Result<()> {
     let mut archive = tar::Archive::new(data);
     archive.set_preserve_permissions(false);
@@ -297,8 +297,12 @@ fn unpack(data: impl Read, tree: &Path, strip: usize) -> Result<()> {
         let path: PathBuf = parts.into_iter().skip(strip).collect();
         let kind = entry.header().entry_type();
         let needed = ["usr/bin", "usr/lib", "usr/lib64", "lib", "lib64", "bin"];
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let is_license = ["copyright", "LICENSE", "THIRD-PARTY"]
+            .iter()
+            .any(|start| name.starts_with(start));
         if kind.is_dir()
-            || !needed.iter().any(|dir| path.starts_with(dir))
+            || !(is_license || needed.iter().any(|dir| path.starts_with(dir)))
             || path.components().any(|c| c.as_os_str() == "gconv")
         {
             continue;

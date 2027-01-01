@@ -10,6 +10,7 @@ drain verify  PLACE[#ID]          read a backup and compare all checksums
 drain prune   PLACE… --keep N     remove old backups
 drain dump    DATABASE [FILE]     write one dump, as in shop.sql.zst, or to stdout
 drain tools                       show which pg_dump, mysqldump, … are there
+drain tools   ENGINE[:VERSION]…   get them before they are needed: postgres:16 mysql
 drain keygen  [FILE]              make a pair of keys for --encrypt-to
 drain update  [X.Y.Z]             install the latest version of drain, or another one
 drain guide                       a short guide for language models

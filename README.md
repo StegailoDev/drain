@@ -61,7 +61,14 @@ Windows and macOS, or anywhere else with a Rust toolchain and a C compiler:
 cargo install drain-cli
 ```
 
-There are no binaries for these two. The tests run on Linux and Windows; on macOS nobody
+Or with Docker, in the network of the database, [without installing anything](docs/docker.md):
+
+```sh
+docker run --rm --network shop_default -v ./backups:/backups \
+  ghcr.io/stegailodev/drain backup postgres://app:secret@db/shop /backups
+```
+
+There are no binaries for Windows and macOS. The tests run on Linux and Windows; on macOS nobody
 has tried drain yet.
 
 ## Documentation
@@ -69,6 +76,7 @@ has tried drain yet.
 * [Getting started](docs/getting-started.md)
 * [Command line](docs/cli.md)
 * [Databases](docs/databases.md)
+* [Docker](docs/docker.md)
 * [Scripts and agents](docs/automation.md)
 * [Rust library](docs/rust.md)
 * [C library](docs/c.md)

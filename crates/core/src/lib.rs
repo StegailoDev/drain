@@ -183,6 +183,16 @@ pub async fn tools_async(settings: &Settings) -> Result<Vec<Tool>> {
     run_async(settings, |_, ctx| tools::all(ctx)).await
 }
 
+/// Downloads such programs before they are needed, for computers that later have no way
+/// to do that. `names` are databases with or without a version, as in `postgres:16`. With
+/// [`Tools::Build`], they are compiled.
+pub fn get_tools(settings: &Settings, names: &[&str]) -> Result<Vec<Tool>> {
+    let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
+    run(settings, move |s, ctx| {
+        names.iter().map(|name| tools::get(name, s, ctx)).collect()
+    })
+}
+
 /// Writes a dump of the database `from` into a file. Its ending chooses format and
 /// compression, as in `shop.sql.zst`, unless the settings do. Returns the size of the
 /// dump before compression.

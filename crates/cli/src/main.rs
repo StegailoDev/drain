@@ -324,8 +324,10 @@ fn perform(command: &str, mut s: Settings, places: &[&str], ui: &ui::Ui) -> Resu
             }
         }
         "tools" => {
-            too_many(0, "drain tools")?;
-            ui.tools(&drain::tools(&s)?);
+            ui.tools(&match places {
+                [] => drain::tools(&s)?,
+                names => drain::get_tools(&s, names)?,
+            });
         }
         "keygen" => {
             too_many(1, "drain keygen [FILE]")?;
