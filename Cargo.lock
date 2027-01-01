@@ -458,7 +458,11 @@ name = "drain-cli"
 version = "0.1.0"
 dependencies = [
  "drain-core",
+ "dsync-core",
+ "flate2",
+ "ring",
  "serde_json",
+ "tar",
 ]
 
 [[package]]
@@ -490,9 +494,9 @@ dependencies = [
 
 [[package]]
 name = "dsync-core"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3cc47b429135c70559978ad8b65d3aa222bfe7e22ca3cfc5bd7b2b9bc61c20bd"
+checksum = "8e6e6fd5f91b9ed256af555faac8c643082cceb2ff5ad85739683cdcdefd64aa"
 dependencies = [
  "blake3",
  "bytes",

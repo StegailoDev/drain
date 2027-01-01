@@ -12,6 +12,9 @@ homepage = "https://drain.stegailo.com/"
 
 [workspace.dependencies]
 drain-core = { path = "crates/core", version = "0.1.0" }
+dsync-core = "0.6.0"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+tar = { version = "0.4", default-features = false }
 
 # Size over speed: the work is done by zstd, BLAKE3 and the database's own tools,
 # which bring their own optimized code.

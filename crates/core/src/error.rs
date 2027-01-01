@@ -155,24 +155,30 @@ impl From<io::Error> for Error {
     }
 }
 
+impl From<dsync::ErrorKind> for ErrorKind {
+    fn from(kind: dsync::ErrorKind) -> Self {
+        match kind {
+            dsync::ErrorKind::Usage => Self::Usage,
+            dsync::ErrorKind::NotFound => Self::NotFound,
+            dsync::ErrorKind::PermissionDenied => Self::PermissionDenied,
+            dsync::ErrorKind::Authentication => Self::Authentication,
+            dsync::ErrorKind::Connection => Self::Connection,
+            dsync::ErrorKind::NotInstalled => Self::ToolMissing,
+            dsync::ErrorKind::Incompatible => Self::Incompatible,
+            dsync::ErrorKind::Conflict => Self::Conflict,
+            dsync::ErrorKind::Corrupt => Self::Corrupt,
+            dsync::ErrorKind::DiskFull => Self::DiskFull,
+            dsync::ErrorKind::Cancelled => Self::Cancelled,
+            _ => Self::Other,
+        }
+    }
+}
+
 impl From<dsync::Error> for Error {
     fn from(e: dsync::Error) -> Self {
-        let kind = match e.kind() {
-            dsync::ErrorKind::Usage => ErrorKind::Usage,
-            dsync::ErrorKind::NotFound => ErrorKind::NotFound,
-            dsync::ErrorKind::PermissionDenied => ErrorKind::PermissionDenied,
-            dsync::ErrorKind::Authentication => ErrorKind::Authentication,
-            dsync::ErrorKind::Connection => ErrorKind::Connection,
-            dsync::ErrorKind::NotInstalled => ErrorKind::ToolMissing,
-            dsync::ErrorKind::Incompatible => ErrorKind::Incompatible,
-            dsync::ErrorKind::Conflict => ErrorKind::Conflict,
-            dsync::ErrorKind::Corrupt => ErrorKind::Corrupt,
-            dsync::ErrorKind::DiskFull => ErrorKind::DiskFull,
-            _ => ErrorKind::Other,
-        };
         Self {
             message: e.to_string(),
-            kind,
+            kind: e.kind().into(),
             hint: e.hint().map(str::to_string),
         }
     }

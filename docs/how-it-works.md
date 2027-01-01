@@ -17,6 +17,21 @@ no backup, so one that was interrupted is never taken for a good one.
 The whole file is first written to `--temp-dir` and then sent. drain looks at the size of the
 last backup to see whether there is room.
 
+## After an interruption
+
+If a backup fails, or is stopped with Ctrl-C or `--timeout`, drain removes everything that it has
+stored of it.
+
+It cannot do that after `kill -9`, a power failure, or if the connection is gone for good. Then
+complete files stay, but also parts of those that were on their way: hidden files like
+`.NAME.dsync-part` in directories, and unfinished uploads in S3, which cost money but are in
+no listing. They do no harm to other backups. Later backups with `--keep` or another
+[rule](cli.md#what-is-kept) remove them, and so does `drain prune`: the parts after a day, and the
+complete files after a week. Unfinished files of other programs are left alone.
+
+Without such rules, drain removes nothing by itself. Then `dsync clean PLACE` helps, or in S3
+a lifecycle rule for the bucket, `AbortIncompleteMultipartUpload` after a few days.
+
 ## Incremental backups
 
 The database is always read as a whole. What gets smaller is what has to be sent and stored.
@@ -104,9 +119,6 @@ data that is stored among others. If that matters, use full backups.
 
 ## Limits
 
-* If a backup to S3 is interrupted, the storage keeps the parts of files that were on their
-  way. They are in no listing, but they take up room, and drain does not remove them. Give the
-  bucket a lifecycle rule that does, `AbortIncompleteMultipartUpload` after a few days.
 * No moments between backups: drain does not archive WAL or binlogs.
 * No snapshots of whole Redis clusters or sharded MongoDB clusters.
 * It has been tried on Linux and Windows, but not on macOS.

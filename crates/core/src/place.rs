@@ -4,13 +4,16 @@
 use crate::error::{Context, Result, bail, err};
 use crate::event::Ctx;
 use crate::settings::Settings;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// Paths below the place, and sizes.
 pub type Listing = HashMap<String, u64>;
+
+/// How long dsync may take to clean up after itself.
+const STOPPING: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
 pub struct Place {
@@ -34,8 +37,13 @@ fn runtime() -> Result<&'static tokio::runtime::Runtime> {
         .map_err(|e| err!(Other, "cannot start threads: {e}"))
 }
 
-/// Does something with dsync, until the job has to stop.
-pub fn block_on<T>(ctx: &Ctx, work: impl Future<Output = dsync::Result<T>>) -> Result<T> {
+/// Does something with dsync. If the job has to stop, `cancel` stops that as well, and
+/// this waits until nothing of it goes on.
+pub fn block_on<T>(
+    ctx: &Ctx,
+    cancel: &dsync::Cancel,
+    work: impl Future<Output = dsync::Result<T>>,
+) -> Result<T> {
     ctx.check()?;
     let stopped = async {
         loop {
@@ -46,9 +54,14 @@ pub fn block_on<T>(ctx: &Ctx, work: impl Future<Output = dsync::Result<T>>) -> R
         }
     };
     runtime()?.block_on(async {
+        let mut work = std::pin::pin!(work);
         tokio::select! {
-            result = work => Ok(result?),
-            e = stopped => Err(e),
+            result = &mut work => Ok(result?),
+            e = stopped => {
+                cancel.cancel();
+                let _ = tokio::time::timeout(STOPPING, work).await;
+                Err(e)
+            }
         }
     })
 }
@@ -73,6 +86,9 @@ impl Place {
         cfg.options.dry_run = false;
         // It is compressed already.
         cfg.options.compress_level = 0;
+        // Every file has a new name, so nobody would go on with what is left of one.
+        cfg.options.resume = false;
+        cfg.cancel = dsync::Cancel::new();
         Ok(Self {
             url,
             cfg,
@@ -82,10 +98,10 @@ impl Place {
 
     /// For cleaning up after a job that was stopped.
     pub fn unlimited(&self) -> Self {
-        Self {
-            ctx: Ctx::new(Default::default(), Default::default(), None),
-            ..self.clone()
-        }
+        let mut place = self.clone();
+        place.ctx = Ctx::new(Default::default(), Default::default(), None);
+        place.cfg.cancel = dsync::Cancel::new();
+        place
     }
 
     pub fn url(&self) -> &str {
@@ -106,7 +122,7 @@ impl Place {
     }
 
     fn run<T>(&self, work: impl Future<Output = dsync::Result<T>>) -> Result<T> {
-        block_on(&self.ctx, work)
+        block_on(&self.ctx, &self.cfg.cancel, work)
     }
 
     /// All files there. A place that does not exist yet has none; but a bucket is not
@@ -137,16 +153,31 @@ impl Place {
         let report = self
             .run(dsync::sync_async(src, dst, &cfg))
             .context(&self.url)?;
-        let warnings = warnings
-            .lock()
-            .map(|all| all.join("; "))
-            .unwrap_or_default();
-        match report.errors() {
-            0 if warnings.is_empty() => {}
-            0 => self.ctx.info(format!("{}: {warnings}", self.url)),
-            _ => bail!(Other, "{}: {warnings}", self.url),
+        self.check(&report)?;
+        if let Ok(all) = warnings.lock()
+            && !all.is_empty()
+        {
+            self.ctx.info(format!("{}: {}", self.url, all.join("; ")));
         }
         Ok(())
+    }
+
+    /// Fails with the first reason if there are errors about single files.
+    fn check(&self, report: &dsync::Report) -> Result<()> {
+        let n = report.errors();
+        if n == 0 {
+            return Ok(());
+        }
+        let Some(first) = report.failed.first() else {
+            bail!(Other, "{}: {n} files failed", self.url);
+        };
+        let more = match n {
+            1 => String::new(),
+            _ => format!(", and {} more", n - 1),
+        };
+        let (path, why) = (&first.path, &first.message);
+        let e = err!(Other, "{}/{path}: {why}{more}", self.url);
+        Err(e.of(first.kind.into()))
     }
 
     /// Stores what is in the local directory `dir`.
@@ -159,37 +190,25 @@ impl Place {
         self.sync(&src, &format!("{}/", self.url), self.cfg.clone())
     }
 
+    /// The same for large files: if the connection breaks, dsync goes on with what has
+    /// arrived. If that fails for good, [`clean`](Self::clean) has to remove it.
+    pub fn put_large(&self, dir: &Path) -> Result<()> {
+        let mut place = self.clone();
+        place.cfg.options.resume = true;
+        place.put(dir)
+    }
+
     /// Fetches files, given with their sizes, into the local directory `dir`, where
     /// they have the same paths. `all` is what [`list`](Self::list) has found.
     pub fn get(&self, paths: &[&str], all: &Listing, dir: &Path) -> Result<()> {
-        let mut dirs: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();
-        for path in paths {
-            if !all.contains_key(*path) {
-                bail!(Corrupt, "{}/{path} is missing", self.url);
-            }
-            let (parent, _) = path.rsplit_once('/').unwrap_or(("", path));
-            dirs.entry(parent).or_default().insert(path);
+        if let Some(path) = paths.iter().find(|path| !all.contains_key(**path)) {
+            bail!(Corrupt, "{}/{path} is missing", self.url);
         }
-        for (parent, wanted) in dirs {
-            let to = dir.join(parent);
-            std::fs::create_dir_all(&to)?;
-            let to = format!("{}/", to.to_string_lossy());
-            if parent.is_empty() {
-                // There may be anything around them.
-                for path in wanted {
-                    self.sync(&format!("{}/{path}", self.url), &to, self.cfg.clone())?;
-                }
-                continue;
-            }
-            let mut cfg = self.cfg.clone();
-            let below = format!("{parent}/");
-            for path in all.keys().filter(|path| !wanted.contains(path.as_str())) {
-                if let Some(name) = path.strip_prefix(&below) {
-                    cfg.options.excludes.push(format!("/{name}"));
-                }
-            }
-            self.sync(&format!("{}/{parent}/", self.url), &to, cfg)?;
-        }
+        std::fs::create_dir_all(dir).context(dir.display())?;
+        let mut cfg = self.cfg.clone();
+        cfg.options.files = Some(paths.iter().map(|path| path.to_string()).collect());
+        let to = format!("{}/", dir.to_string_lossy());
+        self.sync(&format!("{}/", self.url), &to, cfg)?;
         for path in paths {
             let size = std::fs::metadata(dir.join(path)).map(|m| m.len()).ok();
             if size != all.get(*path).copied() {
@@ -216,9 +235,111 @@ impl Place {
             return Ok(());
         }
         let work = dsync::remove_async(&self.url, paths, &self.cfg);
-        match self.run(work).context(&self.url)?.errors() {
-            0 => Ok(()),
-            n => Err(err!(Other, "{}: {n} files could not be removed", self.url)),
+        self.check(&self.run(work).context(&self.url)?)
+    }
+
+    /// Removes what interrupted transfers have left of files that are `ours`, if nothing
+    /// was written to it for the time `age`. Returns how many bytes that are.
+    pub fn clean(&self, age: Duration, dry_run: bool, ours: &dyn Fn(&str) -> bool) -> Result<u64> {
+        let mut cfg = self.cfg.clone();
+        cfg.options.dry_run = true;
+        // First only look: there may be unfinished files of other programs.
+        for _ in 0..3 {
+            let found = match self.run(dsync::clean_async(&self.url, age, &cfg)) {
+                Err(e) if e.kind() == crate::ErrorKind::NotFound => return Ok(0),
+                found => found.context(&self.url)?,
+            };
+            if let Some(e) = found.failed.first() {
+                let e = err!(Other, "{}/{}: {}", self.url, e.path, e.message).of(e.kind.into());
+                return Err(e);
+            }
+            let targets = found.removed.iter().map(|l| target(&l.path));
+            let others: Vec<_> = targets.filter(|path| !ours(path)).collect();
+            if !others.is_empty() {
+                let exactly = |path: &String| format!("^{}$", escape(path));
+                cfg.options
+                    .exclude_regexes
+                    .extend(others.iter().map(exactly));
+            } else if cfg.options.dry_run && !dry_run && !found.removed.is_empty() {
+                cfg.options.dry_run = false;
+            } else {
+                return Ok(found.bytes());
+            }
         }
+        Ok(0)
+    }
+}
+
+/// What dsync was writing when it left the hidden file `path`. In S3, leftovers have
+/// that name already.
+fn target(path: &str) -> String {
+    let (dir, name) = path.rsplit_once('/').map_or(("", path), |(d, n)| (d, n));
+    let hidden = || {
+        let (name, ending) = name.strip_prefix('.')?.rsplit_once('.')?;
+        match ending {
+            "dsync-part" | "dsync-log" => Some(name),
+            // There is a number before it.
+            "dsync-tmp" => Some(name.rsplit_once('.')?.0),
+            _ => None,
+        }
+    };
+    match (hidden(), dir) {
+        (None, _) => path.into(),
+        (Some(name), "") => name.into(),
+        (Some(name), dir) => format!("{dir}/{name}"),
+    }
+}
+
+/// For a regular expression.
+fn escape(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if c.is_ascii_punctuation() {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleans_only_what_is_ours() {
+        let dir = crate::sys::TempDir::new(None).unwrap();
+        let ours = "packs/a-20270101T000000Z/.00002.dsync-part";
+        let other = ".holiday [1].mp4.dsync-part";
+        std::fs::create_dir_all(dir.join("packs/a-20270101T000000Z")).unwrap();
+        for name in [ours, other, "a-20270101T000000Z.db"] {
+            std::fs::write(dir.join(name), [7; 5000]).unwrap();
+        }
+        let url = dir.path().to_str().unwrap();
+        let ctx = Ctx::new(Default::default(), Default::default(), None);
+        let place = Place::new(url, &Settings::default(), &ctx).unwrap();
+        let clean = |age, dry_run| {
+            let ours = |path: &str| crate::prune::owner(path).is_some();
+            place.clean(Duration::from_secs(age), dry_run, &ours)
+        };
+        assert_eq!(clean(3600, false).unwrap(), 0);
+        assert!(clean(0, true).unwrap() > 0 && dir.join(ours).exists());
+        assert!(clean(0, false).unwrap() > 0 && !dir.join(ours).exists());
+        assert_eq!(clean(0, false).unwrap(), 0);
+        assert!(dir.join(other).exists() && dir.join("a-20270101T000000Z.db").exists());
+    }
+
+    #[test]
+    fn names_of_leftovers() {
+        for (left, of) in [
+            (".a-1.db.dsync-part", "a-1.db"),
+            ("packs/x/.00002.dsync-log", "packs/x/00002"),
+            ("runs/.x.idx.12-3.dsync-tmp", "runs/x.idx"),
+            ("packs/x/00002", "packs/x/00002"),
+            (".hidden", ".hidden"),
+        ] {
+            assert_eq!(target(left), of);
+        }
+        assert_eq!(escape("a-1.[x] y"), r"a\-1\.\[x\] y");
     }
 }

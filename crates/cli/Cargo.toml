@@ -17,4 +17,8 @@ path = "src/main.rs"
 
 [dependencies]
 drain-core.workspace = true
+dsync-core.workspace = true
+flate2.workspace = true
+ring = "0.17"
 serde_json = "1"
+tar.workspace = true

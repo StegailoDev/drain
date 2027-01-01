@@ -28,14 +28,14 @@ fetch = ["dep:lzma-rs"]
 # "legacy" is for X25519 keys that people already have.
 age = { version = "0.13", default-features = false, features = ["legacy"], optional = true }
 blake3 = "1"
-dsync-core = "0.5.0"
-flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+dsync-core.workspace = true
+flate2.workspace = true
 libsqlite3-sys = { version = "0.41", features = ["bundled"], optional = true }
 lzma-rs = { version = "0.3", optional = true }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
 serde_json = "1"
-tar = { version = "0.4", default-features = false }
+tar.workspace = true
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "macros", "time", "sync"] }
 webpki-roots = "1"
 zstd = { version = "0.13", default-features = false, features = ["zstdmt"] }

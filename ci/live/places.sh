@@ -1,11 +1,11 @@
 #!/bin/sh
-# Backups in S3 and on another computer: ci/live/places.sh s3|bucket|ssh. Needs a static
-# drain, and except for s3 a static dsync in $DSYNC. `bucket` uses the one named $BUCKET,
+# Backups in S3, on another computer and in a directory: ci/live/places.sh s3|bucket|ssh|dir.
+# Needs a static drain, and a static dsync 0.6 or later in $DSYNC. `bucket` uses the one named $BUCKET,
 # with the keys in AWS_ACCESS_KEY_ID and so on, and removes what it has stored there.
 . "$(dirname "$0")/common.sh"
 LABEL="place $1"
 W=/work
-start "place-$1" -v "$DRAIN:/bin/drain:ro" -v "${DSYNC:-/dev/null}:/bin/dsync:ro" \
+start "place-$1" -v "$DRAIN:/bin/drain:ro" -v "${DSYNC:?}:/bin/dsync:ro" \
   -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_ENDPOINT_URL -e AWS_REGION --tmpfs $W debian:trixie-slim sh -c '
   apt-get -qq update && apt-get -qq install -y ca-certificates python3-minimal libsqlite3-0 python3 openssh-server >/dev/null 2>&1
   mkdir -p /run/sshd ~/.ssh && ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519 && cp ~/.ssh/id_ed25519.pub ~/.ssh/authorized_keys
@@ -24,9 +24,10 @@ s3)
   ;;
 bucket)
   place=s3://$BUCKET/drain-test-$$ && set --
-  trap 'docker exec "$C" sh -c "mkdir -p /none && dsync --delete /none/ $place/" || true; cleanup' EXIT
+  trap 'docker exec "$C" sh -c "mkdir -p /none && dsync --delete /none/ $place/; dsync clean --older-than 0 $place/" || true; cleanup' EXIT
   ;;
 ssh) place=root@far:/backups/shop && set -- ;;
+dir) place=/backups/shop && set -- ;;
 esac
 python() { docker exec -i "$C" python3 - "$@"; }
 python <<'P'
@@ -69,4 +70,33 @@ start=$(date +%s%N)
 works "bwlimit" run backup $W/app.db $place/slow "$@" --compress none --bwlimit 1M
 took=$((($(date +%s%N) - start) / 1000000))
 [ $took -gt 2000 ] && ok "takes $took ms" || bad "takes $took ms"
+# Unfinished files. One is of another program, and has to stay.
+in_c sh -c "head -c 120000000 /dev/urandom >$W/other.bin"
+python <<'P'
+import sqlite3, random
+db = sqlite3.connect("/work/big.db"); r = random.Random(2)
+db.execute("CREATE TABLE t(x BLOB)"); db.executemany("INSERT INTO t VALUES (?)", [(r.randbytes(4000),) for i in range(20000)]); db.commit()
+P
+stopped() { # SIGNAL SECONDS COMMAND…
+  in_c sh -c 'signal=$1 after=$2; shift 2; "$@" >/dev/null 2>&1 & p=$!; sleep $after; kill -$signal $p; wait $p; echo $?' - "$@" 2>/dev/null
+}
+left() { in_c dsync clean -n --older-than 0 "$place/cut/" "$@" --json | tail -1 | grep -o '"path":"[^"]*"' | sort | tr '\n' ' '; }
+same "another program is killed" 137 "$(stopped KILL 11 dsync --transport ssh --bwlimit 8M $W/other.bin $place/cut/ "$@")"
+other=$(left "$@")
+case $other in *other.bin*) ok "it leaves $other" ;; *) bad "it leaves nothing" ;; esac
+for mode in --full --incremental; do
+  same "Ctrl-C $mode" 130 "$(stopped INT 4 drain backup $W/big.db $place/cut "$@" $mode --compress none --bwlimit 8M)"
+  same "nothing of it stays" "$other" "$(left "$@")"
+  same "timeout $mode" 1 "$(stopped INT 9 drain backup $W/big.db $place/cut "$@" $mode --compress none --bwlimit 8M --timeout 4s)"
+  same "nothing of it stays" "$other" "$(left "$@")"
+done
+same "no files either" 0 "$(in_c dsync -n -v "$place/cut/" /nowhere/ "$@" 2>/dev/null | grep -c 'big-')"
+same "kill -9" 137 "$(stopped KILL 4 drain backup $W/big.db $place/cut "$@" --full --compress none --bwlimit 8M)"
+# Over UDP, no piece of it is complete by then, and the other side waits for more.
+kept=$(left "$@")
+[ "$kept" != "$other" ] || [ $place = root@far:/backups/shop ] && ok "it leaves ${kept#"$other"}" || bad "it leaves nothing"
+works "a young one is left alone" run prune $place/cut "$@" --keep 1
+same "it is there" "$kept" "$(left "$@")"
+works "the next backup" run backup $W/big.db $place/cut "$@" --incremental --keep 1
+works "it is whole" run verify $place/cut "$@"
 finish

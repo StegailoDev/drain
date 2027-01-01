@@ -7,7 +7,7 @@ use crate::error::{Context, Error, Result, bail, err};
 use crate::event::{Ctx, Event};
 use crate::incremental::{Reader, Writer};
 use crate::place::{Listing, Place};
-use crate::prune::Plan;
+use crate::prune::{self, Plan};
 use crate::seal::{self, Keys, Sealer};
 use crate::settings::{Compress, Settings};
 use crate::source::{Kind, Source};
@@ -177,7 +177,15 @@ impl Target {
             useless.extend(writer.abandon());
         }
         // Also if the job was stopped. What stays is removed some days later.
-        let _ = open.place.unlimited().remove(&useless);
+        let place = open.place.unlimited();
+        if !useless.is_empty() && place.remove(&useless).is_ok() {
+            let labels: Vec<_> = useless
+                .iter()
+                .filter_map(|path| prune::owner(path))
+                .collect();
+            let ours = |path: &str| prune::owner(path).is_some_and(|l| labels.contains(&l));
+            let _ = place.clean(Duration::ZERO, false, &ours);
+        }
         self.error = Some(e);
     }
 }
@@ -499,7 +507,7 @@ fn dump_files(
     for target in &mut *targets {
         target.step(|target, open| {
             target.unfinished = files.iter().map(|f| f.path.clone()).collect();
-            open.place.put(stage.path())?;
+            open.place.put_large(stage.path())?;
             target.stored = files.iter().map(|f| f.size).sum();
             target.run = Some(Run {
                 files: files.clone(),
@@ -539,13 +547,16 @@ fn finish(
     let files = run.files.iter().map(|f| (f.path.clone(), f.size));
     open.catalog.files.extend(files);
     open.catalog.runs.insert(0, run.clone());
-    let plan = Plan::new(
-        &open.catalog,
-        &settings.keep,
-        &|n, i| (n, i) == run.series(),
-        sys::now(),
-    );
-    match plan.apply(&open.place) {
+    let same = |name: &str, incremental| (name, incremental) == run.series();
+    let plan = Plan::new(&open.catalog, &settings.keep, &same, sys::now());
+    let remove = || {
+        plan.apply(&open.place)?;
+        if !settings.keep.everything() {
+            prune::clean(&open.place, &same, false)?;
+        }
+        Ok::<_, Error>(())
+    };
+    match remove() {
         Ok(()) => {
             tell_removed(&plan, ctx);
             target.removed = plan.runs;
@@ -613,10 +624,11 @@ pub fn prune(settings: &Settings, ctx: &Ctx) -> Result<Vec<Pruned>> {
         if !settings.dry_run {
             plan.apply(&open.place)?;
         }
+        let left = prune::clean(&open.place, &wanted, settings.dry_run)?;
         tell_removed(&plan, ctx);
         pruned.push(Pruned {
             place: place.into(),
-            bytes: plan.bytes,
+            bytes: plan.bytes + left,
             runs: plan.runs,
         });
     }

@@ -33,7 +33,7 @@ pub fn file(url: &str, dir: &Path, sha256: Option<&str>, ctx: &Ctx) -> Result<Pa
         cfg.set("digest", &format!("sha256:{sum}"))?;
     }
     let to = path.to_string_lossy();
-    let report = block_on(ctx, dsync::sync_async(url, &to, &cfg)).context(url)?;
+    let report = block_on(ctx, &cfg.cancel, dsync::sync_async(url, &to, &cfg)).context(url)?;
     if report.errors() > 0 || !path.is_file() {
         bail!(Other, "{url} could not be downloaded");
     }
@@ -66,7 +66,8 @@ pub fn text(url: &str, cache: &Path, ctx: &Ctx) -> Result<String> {
         let mut cfg = dsync::Config::default();
         cfg.set("header", "User-Agent: drain")?;
         let to = dir.join(name);
-        block_on(ctx, dsync::sync_async(url, &to.to_string_lossy(), &cfg)).context(url)?;
+        let to_text = to.to_string_lossy();
+        block_on(ctx, &cfg.cancel, dsync::sync_async(url, &to_text, &cfg)).context(url)?;
         return Ok(fs::read_to_string(to)?);
     }
     let path = file(url, &dir, None, ctx)?;

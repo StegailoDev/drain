@@ -6,10 +6,14 @@ use crate::place::Place;
 use crate::settings::Keep;
 use crate::sys;
 use std::collections::{BTreeMap, HashSet};
+use std::time::Duration;
 
 /// Files without a description belong to a backup that is still being made, or that
 /// has failed. After this many seconds, it has failed.
 const ABANDONED: i64 = 7 * 86400;
+
+/// Something is written to a file all the time while it is on its way.
+const LEFT: Duration = Duration::from_secs(86400);
 
 /// The runs that no rule wants. `runs` are of one series, the newest first.
 fn unwanted<'a>(runs: &[&'a Run], keep: &Keep, now: i64) -> Vec<&'a Run> {
@@ -152,8 +156,16 @@ impl Plan {
     }
 }
 
+/// Removes what interrupted backups have left of files that were on their way, if
+/// `wanted` says so. Returns how many bytes that are.
+pub fn clean(place: &Place, wanted: &dyn Fn(&str, bool) -> bool, dry_run: bool) -> Result<u64> {
+    place.clean(LEFT, dry_run, &|path| {
+        owner(path).is_some_and(|label| wanted(&label[..label.len() - 17], path.contains('/')))
+    })
+}
+
 /// `NAME-ID` of the run that has stored a file.
-fn owner(path: &str) -> Option<&str> {
+pub fn owner(path: &str) -> Option<&str> {
     let label = match path.split_once('/') {
         Some(("packs", rest)) => rest.split('/').next()?,
         Some(("runs", file)) => file.split_once(".idx")?.0,
