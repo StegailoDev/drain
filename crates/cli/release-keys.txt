@@ -1,1 +1,2 @@
 # The public keys that `drain update` checks releases with, see ci/release-key.sh.
+7ae571be94d729bda0f2e5e47a819ce37209e61e19de4f992c0234f806e838a9
