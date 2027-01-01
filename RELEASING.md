@@ -1,8 +1,9 @@
 # Releasing
 
 Pushing a tag `vX.Y.Z` runs the tests, builds the static binaries and the C libraries for Linux,
-creates the GitHub release with its signed checksums, publishes the Docker image and the crates,
-and updates the website. Nothing runs on ordinary pushes.
+creates the GitHub release with its signed checksums, publishes the Docker image and the crates.
+Nothing of this runs on ordinary pushes. The website is apart from it: Cloudflare Pages builds it
+itself when `master` changes, and it gets the list of releases from GitHub when somebody looks.
 
 ## Every release
 
@@ -44,7 +45,19 @@ no such section, or a test or build fails. A version on crates.io can be yanked 
   Packages → `drain` → Package settings → Change visibility.
 * **Secret `CARGO_REGISTRY_TOKEN`**: a crates.io API token allowed to publish new crates and
   updates. Without it the release is made but the crates are not published.
-* **Secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`**: the account that holds
-  `stegailo.com`, and a token with the permission *Account → Cloudflare Pages → Edit*.
-* **Domain**: after the first deployment, in the Cloudflare dashboard, Pages → `drain` → Custom
-  domains → add `drain.stegailo.com`.
+* **The website** needs no secret. In the Cloudflare account that holds `stegailo.com`: Workers &
+  Pages → Create application → Continue to Pages → Import an existing Git repository →
+  `StegailoDev/drain`, and there
+
+  | | |
+  |---|---|
+  | Project name | `drain` |
+  | Production branch | `master` |
+  | Build command | `npm run build` |
+  | Build output directory | `build` |
+  | Root directory | `site` |
+
+  Then, in the settings of the project: Build → Build watch paths → include `site/*`, `docs/*`
+  and `crates/cli/src/guide.md`, Branch control → Preview branch → None, and Custom domains →
+  add `drain.stegailo.com`. A project that was made by uploading files cannot be connected to
+  Git later.

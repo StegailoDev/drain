@@ -163,34 +163,3 @@ jobs:
               cargo publish --locked -p "$package"
             fi
           done
-
-  website:
-    needs: release
-    runs-on: ubuntu-24.04
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: site/package-lock.json
-      - run: npm ci && npm run build
-        working-directory: site
-      - name: Deploy
-        run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::warning::The Cloudflare secrets are not set, the website was not deployed"
-            exit 0
-          fi
-          projects=$(npx -y wrangler@4 pages project list --json)
-          if ! jq -e 'any(.[]; ."Project Name" == "drain")' <<<"$projects" >/dev/null; then
-            npx -y wrangler@4 pages project create drain --production-branch master
-          fi
-          # Under any other branch name this would only be a preview.
-          project=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/drain")
-          branch=$(jq -er .result.production_branch <<<"$project")
-          npx -y wrangler@4 pages deploy site/build --project-name drain --branch "$branch"
