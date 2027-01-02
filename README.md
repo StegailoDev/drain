@@ -23,6 +23,8 @@ drain export  s3://backups/shop --out shop.sql                    # plain SQL of
 drain init     env:DATABASE_URL                           # the schema, as a short file
 drain diff     schema.drn env:DATABASE_URL                # has it changed?
 drain schema   derive-steps                               # schema.drn has changed: what about the rows?
+drain migrate  env:DATABASE_URL s3://backups/shop         # do it, while your program works
+drain rollback env:DATABASE_URL s3://backups/shop         # and back
 drain generate env:DATABASE_URL --orm drizzle --out schema.ts
 ```
 
@@ -41,6 +43,8 @@ drain generate env:DATABASE_URL --orm drizzle --out schema.ts
   computers. The format is that of [age](https://age-encryption.org).
 * **Reads schemas** of PostgreSQL: [into short files](docs/schemas.md) that are made for people and for Git,
   compares two of them, asks what a change means for the rows, and makes code for Drizzle, Prisma, SQLAlchemy, GORM and sqlx, straight from a database if you like.
+* **Migrates** PostgreSQL [while your program works](docs/migrations.md): a backup first, then the old and the new form of
+  the data side by side, and a way back, also after weeks.
 * **Does what it is told, once.** There is no daemon and no schedule. Cron or a systemd
   timer starts it, its options say what to store and what to keep, and the place holds
   nothing but files.
@@ -91,6 +95,7 @@ has tried drain yet.
 * [Command line](docs/cli.md)
 * [Databases](docs/databases.md)
 * [Schemas](docs/schemas.md)
+* [Migrations](docs/migrations.md)
 * [Docker](docs/docker.md)
 * [Scripts and agents](docs/automation.md)
 * [Rust library](docs/rust.md)

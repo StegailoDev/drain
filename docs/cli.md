@@ -16,6 +16,10 @@ drain diff    A B                 compare two schemas: databases, files, or arch
 drain schema derive-steps         write the step from the schema in Git to the one that is
                                   there now: what becomes of the rows
 drain generate SOURCE --orm NAME  make code from the schema of a database or file
+drain migrate DATABASE PLACE      go the next step: backup, then old and new form side by side
+drain finish  DATABASE PLACE      remove the form that is not needed any more
+drain rollback DATABASE PLACE     undo the last step, also after finish
+drain rehearse ARCHIVE TEST       restore it into a test database, migrate, go back, compare
 drain tools                       show which pg_dump, mysqldump, … are there
 drain tools   ENGINE[:VERSION]…   get them before they are needed: postgres:16 mysql
 drain keygen  [FILE]              make a pair of keys for --encrypt-to
@@ -43,6 +47,18 @@ The commands about schemas are for PostgreSQL. They have [a page of their own](s
 | `--check` | | `generate`, `derive-steps`: write nothing, and end with `3` if something is to be done |
 | `-n`, `--dry-run` | | `derive-steps`: only print the step |
 | `--orm NAME`, `--out FILE` | | `generate`: [what code, and where](schemas.md#code) |
+
+`migrate`, `finish`, `rollback` and `rehearse` run the steps. This is what [migrations](migrations.md) are about:
+
+| option | default | |
+|---|---|---|
+| `--max-wait TIME` | `5s` | how long others may have to wait for one piece of it, such as `800ms` |
+| `--give-up TIME` | `10m` | how long drain looks for a moment in which such a piece fits |
+| `--finish` | | `migrate`, `rollback`: do not stop while both forms are there |
+| `--set-aside` | | take out rows that do not fit; they are in the backup, and come back with the other form |
+| `-n`, `--dry-run` | | only say which steps would run |
+| `--schema-only`, `--replace` | | `rehearse`: no rows; a test database that is not empty |
+| `--exclude-table NAME` | | `rehearse`: do not compare this one |
 
 ## What is stored
 
@@ -103,6 +119,9 @@ A backup stays if any of these wants it. Without them, all stay. The newest one 
 `drain backup` follows them after it has succeeded, and only for backups with the same name
 and of the same kind: `--incremental --keep 14` never removes a full backup. `drain prune`
 does the same for all names and both kinds. With `-n` it only shows what it would remove.
+
+Backups that [migrations](migrations.md#the-backups) have made do not count, and stay as long as any other
+backup of this name that is older.
 
 Both also remove what backups have left that were [killed](how-it-works.md#after-an-interruption).
 
@@ -189,7 +208,7 @@ nothing has to be installed.
 ```sh
 drain update            # install the latest version
 drain update -n         # is there a newer one?
-drain update 0.4.0      # exactly this one, which may also be older
+drain update 0.5.0      # exactly this one, which may also be older
 ```
 
 drain downloads the release and replaces itself only if all of this is right:
@@ -245,6 +264,6 @@ What the command line says goes before the file.
 | `0` | done |
 | `1` | failed |
 | `2` | the command makes no sense |
-| `3` | `diff`: the schemas are not the same; `generate --check`: the file is out of date; `schema derive-steps --check`: a step is missing, or a question is open |
+| `3` | `diff`: the schemas are not the same; `generate --check`: the file is out of date; `schema derive-steps --check`: a step is missing, or a question is open; `rehearse`: the way back did not bring everything back |
 | `23` | the backup is made, but some places do not have it |
 | `130` | interrupted; no unfinished backup stays |

@@ -82,7 +82,7 @@
 
 <Seo
 	title="Roadmap: migrations without downtime, with rollback · drain"
-	description="The plan for drain up to 0.7: PostgreSQL migrations without downtime, each with a backup and a tested way back, a readable schema format, and code for your ORM."
+	description="PostgreSQL migrations without downtime, each with a backup and a tested way back, a readable schema format, and code for your ORM. And the plan for drain up to 0.7."
 	data={ABOUT}
 />
 
@@ -91,12 +91,12 @@
 		<h1>Migrations that begin with a backup</h1>
 		<div>
 			<p class="lead">
-				drain makes, checks and restores backups, and knows your schema. Next it shall learn to change a
-				database while it is in use, and to bring every row back if the change was wrong.
+				drain makes, checks and restores backups, and knows your schema. It changes a PostgreSQL database while
+				it is in use, and brings every row back if the change was wrong.
 			</p>
 			<p class="status">
-				<b>This is a plan.</b> What is there already is marked below: everything up to 0.4. For the rest, names may
-				change, and there are no dates. What works today is in the <a href={resolve('/docs/[slug]', { slug: 'getting-started' }) + '/'}>documentation</a>.
+				<b>Up to 0.5, this is there</b>, and the <a href={resolve('/docs/[slug]', { slug: 'migrations' }) + '/'}>documentation</a>
+				tells how to use it. 0.6 and 0.7 are a plan: names may change, and there are no dates.
 			</p>
 		</div>
 	</section>
@@ -114,8 +114,8 @@
 		<h2 id="ways">Next to how it is done today</h2>
 		<p class="lead">
 			Most ways make you choose: a simple migration, a short pause, or a way back that keeps what users have written
-			since. Expand and contract gives you the last two, but takes scripts and several releases. drain shall do that
-			work from one plan.
+			since. Expand and contract gives you the last two, but takes scripts and several releases. drain does that
+			work from one step.
 		</p>
 		<div class="figure"><Migrations /></div>
 	</section>
@@ -195,8 +195,7 @@
 				<h3>Try it, run it, finish it</h3>
 				<p>
 					In CI, <code>rehearse</code> restores the newest archive, migrates every row, goes back, and compares. If
-					production data must not be there, it uses only the schema. Then the same step runs for real. This part comes
-					with 0.5.
+					production data must not be there, it uses only the schema. Then the same step runs for real.
 				</p>
 				{@html data.code.ci}
 			</article>
@@ -297,8 +296,8 @@
 			<div>
 				<dt>What if an old release changes the address?</dt>
 				<dd>
-					Then <code>up</code> runs again, and a second address would be gone. drain finds such cases and asks for a line
-					that keeps it: <code>ARRAY[email] || user_emails[2:]</code>.
+					Then <code>up</code> runs again, and a second address would be gone. Another line in the step keeps it:
+					<code>up ARRAY[email] || user_emails[2:]</code>.
 				</dd>
 			</div>
 			<div>
@@ -328,7 +327,7 @@
 			so what users have written since stays.</p>
 		<div class="table">
 			<table>
-				<thead><tr><th>What has happened</th><th>What drain will do</th><th>What you lose</th></tr></thead>
+				<thead><tr><th>What has happened</th><th>What drain does</th><th>What you lose</th></tr></thead>
 				<tbody>
 					{#each WAYS_BACK as [when, what, lost] (when)}
 						<tr><th scope="row">{when}</th><td>{what}</td><td>{lost}</td></tr>

@@ -48,7 +48,7 @@ The parameters of the URL go to libpq, so all that it knows works: several hosts
   `REPLICATION` right. It is restored into a directory, not into a running server.
 * `--globals` adds roles and tablespaces. If the user may not read their passwords, as in most
   clouds, drain says so and leaves them out.
-* `drain init`, `diff` and `generate` work with its [schema](schemas.md).
+* `drain init`, `diff` and `generate` work with its [schema](schemas.md), and `drain migrate` [changes it](migrations.md) while it is in use.
 * `--replace` drops all schemas of the database first. This and the restore are one
   transaction, so if it fails, the old data is still there. With several `--jobs`, it is not.
 

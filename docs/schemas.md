@@ -2,7 +2,7 @@
 
 drain reads the schema of a PostgreSQL database, writes it into short files, compares two
 schemas, writes down what a change does to the rows, and makes code for your program. Nothing here
-changes a database.
+changes a database: for that, there are [migrations](migrations.md).
 
 ```sh
 drain init env:DATABASE_URL                                     # writes schema.drn
@@ -220,7 +220,8 @@ text. Then there is nothing to do but to commit the schema and the step together
 | `from stores`, `drop`, `new` | the same for the whole table: another name, all rows go, or it is no other one |
 
 SQL of your own goes into `run:` before new rules such as `NOT NULL` and checks are there, `run after:` behind everything, or `undo:` for the way back. Write it
-so that it may run twice: drain asks if an `INSERT` has neither `ON CONFLICT` nor `NOT EXISTS`.
+so that it may run twice: drain asks if an `INSERT` has neither `ON CONFLICT` nor `NOT EXISTS`. A query below `done:` says whether `run:` is
+complete; a step that changes only rows [needs one](migrations.md#sql-of-your-own).
 
 ```
 run:
@@ -236,7 +237,7 @@ run:
   number, give the one that is merged later the next number, and run it again: it then begins where the other one ends.
 * Without Git, `--from` says what the schema was: a file, an archive or a database. With Git, also a revision.
 
-This version of drain writes steps, but does not run them yet: `drain migrate` comes next.
+[`drain migrate`](migrations.md) runs the steps, and `drain rollback` goes back.
 
 ## Comparing
 

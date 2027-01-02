@@ -73,7 +73,7 @@ a version that it does not know.
 
 | | |
 |---|---|
-| string | the program that wrote it: `drain 0.4.0` |
+| string | the program that wrote it: `drain 0.5.0` |
 | string | the version of the PostgreSQL server: `18.1` |
 | string | the encoding of texts in the blocks, as PostgreSQL calls it: `UTF8` |
 | string | the fingerprint of the schema, as `drain diff` shows it. It is there to compare archives with each other; a reader does not need it |

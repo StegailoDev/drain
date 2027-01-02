@@ -1,14 +1,14 @@
 <script>
-	// How migrations usually go, next to how they shall go with drain. The widths show the
+	// How migrations usually go, next to how they go with drain. The widths show the
 	// order of things and roughly their share. Nothing here is measured.
 
 	/** [label, width, what happens, whether writes wait] */
 	const WAYS = [
 		{
 			name: 'drain',
-			note: 'planned for 0.5',
+			note: 'since 0.5',
 			ours: true,
-			pause: 'goal: under 5 seconds',
+			pause: 'under a limit you set',
 			parts: [
 				['Backup', 24, 'drain stores an archive with schema and data. The program works meanwhile.'],
 				['', 1.2, 'The new column and a trigger are added. Writes wait for that. If it takes longer than allowed, it is undone and tried again later.', true],
@@ -18,7 +18,7 @@
 				['', 11.6, 'Also now, rollback brings the old form back, with down and the archive. New rows stay. Without down, the old values come back as they were.']
 			],
 			back: [25.2, 100],
-			wait: 'Goal: under 5 seconds each time, at any size',
+			wait: 'Twice or more, each time for a moment that does not grow with the data. The limit is yours, 5 seconds by default',
 			needs: 'Room for an archive and the new column',
 			after: 'With down, all rows, new ones too; without it, the old values as they were'
 		},

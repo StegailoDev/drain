@@ -114,6 +114,25 @@ the last one changes only the lines that say something else.
 settings, and `drain::derive_steps` writes [the step](schemas.md#steps) for `schema` into the directory `steps`. That two
 schemas are not the same is no error: see `Diff::is_same()`, `Generated::changed` and `Derived::is_done()`.
 
+## Migrations
+
+`drain::migrate`, `finish` and `rollback` run [the steps](migrations.md) of `schema` and `steps` in the database `from`, with backups at
+the places `to`. `drain::rehearse` tries them with the archive `from` in the test database `to`.
+
+```rust
+let mut settings = Settings::default();
+settings.set("from", "env:DATABASE_URL")?;
+settings.set("to", "s3://backups/shop")?;
+settings.set("max-wait", "2s")?;
+let done = drain::migrate(&settings)?;
+if let Some(step) = &done.waiting {
+    println!("{step}: both forms are there, until drain::finish");
+}
+println!("nobody had to wait longer than {:?}", done.longest);
+```
+
+Each has a twin for async code, such as `migrate_async`. If one is interrupted or cancelled, the next call goes on where it was.
+
 ## Features
 
 All are on by default. Without them, the program gets smaller:

@@ -44,15 +44,17 @@ export const VERSIONS = [
 	},
 	{
 		version: '0.5',
+		ready: true,
 		title: 'Migrations without a stop, there and back',
 		text: 'drain makes a backup, puts the new form of the data next to the old one, and keeps both in step while your program runs. Every change says how values get their new form, and, if you like, how they get the old one back.',
 		commands: ['drain rehearse', 'drain migrate', 'drain rollback', 'drain finish'],
 		points: [
-			'the whole takes as long as the data needs, but writes only wait for short steps; the goal is under five seconds each, at any size',
+			'the whole takes as long as the data needs, but writes only wait for short steps, and you set the limit: five seconds if you say nothing',
 			'up for the way there, as SQL in the step; for most changes none is needed',
 			'down for the way back is optional: with it, a rollback also keeps what was written since',
 			'the old and the new release of your program work at the same time',
 			'columns and tables are only dropped if a person has allowed each one in the step',
+			'rehearse tries all of it with the newest archive in a test database, and compares every table',
 			'no tables of drain in your database'
 		],
 		done: 'Under constant load, no write waits longer than the limit that was set, and with down, every row survives the way there and back.'

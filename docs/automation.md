@@ -17,7 +17,7 @@ this whole documentation is one text file: [llms-full.txt](https://drain.stegail
 | `0` | done |
 | `1` | failed; `code` tells why |
 | `2` | the command makes no sense, so trying it again is useless |
-| `3` | two schemas are not the same, `generate --check` has found an old file, or `schema derive-steps --check` a missing step or an open question |
+| `3` | two schemas are not the same, `generate --check` has found an old file, or `schema derive-steps --check` a missing step or an open question, or the way back in `rehearse` has not brought everything back |
 | `23` | the backup is made, but some places do not have it |
 | `130` | interrupted |
 
@@ -43,6 +43,8 @@ fields and events may be added, so ignore what you do not know.
 | `diff` | the last line of `drain diff` | `same`, `from`, `to`, `changes` |
 | `derive-steps` | the last line of `drain schema derive-steps` | `file` (`null` if the schema is what it was), `text`, `from`, `to`, `questions`, `changed` |
 | `generate` | the last line of `drain generate` | `orm`, `file`, `text` (if there is no file), `changed`, `queries`, `queries_text`, `limits` |
+| `migrate`, `finish`, `rollback` | the last line of these commands | `database`, `steps`, `waiting`, `open`, `archives`, `longest_wait_s`, `elapsed_s` |
+| `rehearse` | the last line of `drain rehearse` | `same`, `different`, `archive`, `forward` and `back` (each as in `migrate`), `tables`, `rows`, `elapsed_s` |
 | `tool` | `drain tools`: one for each program | `engine`, `program`, `version`, `path`, `own` |
 | `update` | the last line of `drain update` | `installed` (the version before), `version` (the latest, or the one you asked for), `updated`, `path` |
 | `error` | the last line, if it failed | `code`, `message`, `hint` |
@@ -64,6 +66,11 @@ fields and events may be added, so ignore what you do not know.
   `message`.
 * `questions` in `derive-steps` has the [questions](schemas.md#steps) that are open, each after the table and
   column it is about. They are also in the file, where the answers belong.
+* `steps` in `migrate` has for each step that was gone its `name`, whether it went `back`, whether it is `finished`, and the columns
+  and tables that were `dropped`. `waiting` is the step of which both forms are there, or `null`. `open` is how many
+  steps are still to come, and `longest_wait_s` for how long somebody may have had to wait. See [migrations](migrations.md).
+* `step` in `run` and `backup` is only there if the backup was made for a migration: the name of the step, where it
+  begins and ends, and what the backup is for.
 * `bytes` in `restore` is what was read of the backup: for a part of an [archive](cli.md#out-of-an-archive), much
   less than its size.
 * `as_sql` in `init` lists what the file has only as SQL, and `left_out` what it does not have at all.

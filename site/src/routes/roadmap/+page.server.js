@@ -107,11 +107,11 @@ drain rollback env:DATABASE_URL s3://backups/shop`
 const FAQ = [
 	[
 		'Can I use any of this today?',
-		'A part of it. Up to 0.4 it is there: schemas, code for your ORM, archives, and steps that drain writes. Running the steps comes with 0.5. That and all after it is a plan, without dates, and names may still change.'
+		'Most of it. Up to 0.5 it is there: schemas, code for your ORM, archives, and migrations there and back, all of this for PostgreSQL. What comes after it is a plan, without dates, and names may still change.'
 	],
 	[
 		'Can every migration be rolled back?',
-		'Yes. A step only needs up, such as user_emails: up ARRAY[email], and often not even that. Without more, a rollback gives every old row the value it had, and rows that came since get an empty one, or the default of the column. If you also write down, such as email: down user_emails[1], they get their value from the new column, and nothing that was written since is lost. What the old column has no room for, such as a second address, is stored in an archive before drain goes back.'
+		'Yes, if its tables have primary keys, as drain finds the old rows by them. A step only needs up, such as user_emails: up ARRAY[email], and often not even that. Without more, a rollback gives every old row the value it had, and rows that came since get an empty one, or the default of the column. If you also write down, such as email: down user_emails[1], they get their value from the new column, and nothing that was written since is lost. What the old column has no room for, such as a second address, is stored in an archive before drain goes back.'
 	],
 	[
 		'How long does a migration take?',
@@ -119,7 +119,7 @@ const FAQ = [
 	],
 	[
 		'And how long does my program have to wait?',
-		'Only while drain adds or drops a column, or switches to a clone. These steps do not grow with the data. The goal is under five seconds for each, and you set the limit: if a step takes longer, it is undone, your program goes on, and drain tries again. We will publish measured times with the version.'
+		'Only for short pieces, such as adding or dropping a column. They do not grow with the data, and you set the limit, which is five seconds if you say nothing: a piece that takes longer is undone, your program goes on, and drain tries again. In our live tests with 200,000 rows under constant load, from PostgreSQL 9.6 to 19, the longest transaction took under a second.'
 	],
 	[
 		'What if a change needs more than one line?',
