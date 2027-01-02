@@ -315,7 +315,12 @@ fn others(
                  CASE WHEN r.rngsubdiff<>0 THEN ', SUBTYPE_DIFF = '||r.rngsubdiff::text END, {}) AS definition \
                  FROM pg_range r JOIN {types} ON t.oid=r.rngtypid WHERE {OWN} AND {of_type}",
                 match major >= 14 {
-                    true => "', MULTIRANGE_TYPE_NAME = '||r.rngmultitypid::regtype::text",
+                    // Not if it is called as PostgreSQL does it by itself.
+                    true => {
+                        "(SELECT ', MULTIRANGE_TYPE_NAME = '||r.rngmultitypid::regtype::text FROM pg_type m WHERE m.oid=r.rngmultitypid \
+                         AND (m.typnamespace<>t.typnamespace OR m.typname::text<>CASE WHEN t.typname LIKE '%range%' \
+                         THEN regexp_replace(t.typname, 'range', 'multirange') ELSE t.typname||'_multirange' END))"
+                    }
                     false => "NULL",
                 }
             ),

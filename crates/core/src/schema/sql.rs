@@ -381,6 +381,27 @@ pub(crate) fn name_of(text: &str) -> Option<Name> {
     name_at(&text::solid(text))
 }
 
+/// The type for several of a range, which comes with the range.
+fn several_of(sql: &str) -> Option<Name> {
+    let tokens = text::solid(sql);
+    let said = tokens.iter().position(|t| t.text == "MULTIRANGE_TYPE_NAME");
+    if let Some(at) = said {
+        return name_at(tokens.get(at + 2..)?);
+    }
+    let is_range = tokens
+        .windows(2)
+        .any(|t| t[0].text == "AS" && t[1].text == "RANGE");
+    if !is_range || tokens.get(1)?.text != "TYPE" {
+        return None;
+    }
+    let Name { schema, name } = name_at(tokens.get(2..)?)?;
+    let several = match name.contains("range") {
+        true => name.replacen("range", "multirange", 1),
+        false => name + "_multirange",
+    };
+    Some(Name::new(schema, several))
+}
+
 fn name_at(tokens: &[text::Token]) -> Option<Name> {
     let first = tokens.first()?.name()?;
     Some(match tokens.get(1).map(|t| t.text) {
@@ -501,10 +522,7 @@ fn nodes(s: &Schema, with_keys: bool) -> Vec<Node> {
     let mut nodes = Vec::new();
     let mut add_as = |name: Option<Name>, sql: String, is: Is| {
         let needs = mentioned(&sql);
-        let word = |t: &text::Token| t.text == "MULTIRANGE_TYPE_NAME";
-        let tokens = text::solid(&sql);
-        let also = tokens.iter().position(word).map(|at| at + 2);
-        let also = also.and_then(|at| name_at(tokens.get(at..)?));
+        let also = several_of(&sql);
         nodes.push(Node {
             name,
             also,
@@ -955,6 +973,10 @@ mod tests {
         let sql = with_types.to_sql();
         let at = |text: &str| sql.find(text).unwrap();
         assert!(at("TYPE app.span") < at("TYPE app.both") && at("TYPE app.both") < at("TABLE"));
+        for (range, several) in [("a.span", "span_multirange"), ("a.x_range", "x_multirange")] {
+            let sql = format!("CREATE TYPE {range} AS RANGE (SUBTYPE = integer)");
+            assert_eq!(several_of(&sql), Some(Name::new("a", several)));
+        }
         // Even if it cannot work.
         s.views = vec![view("a", "b"), view("b", "a")];
         assert_eq!(s.to_sql().matches("CREATE VIEW").count(), 2);
