@@ -3,13 +3,14 @@
 use crate::archive::read::{Counted as CountedAt, Local, ReadAt};
 use crate::archive::{self, Archive};
 use crate::catalog::{Catalog, Part, Run, StoredFile, cache_of, id_of};
-use crate::codec::{self, Encoder, broken, decode, hash_file};
+use crate::codec::{self, Encoder, Hashed, broken, decode, hash_file};
 use crate::engine::{self, Engine, Info};
 use crate::error::{Context, Error, Result, bail, err};
 use crate::event::{Ctx, Event};
 use crate::incremental::{Reader, Writer};
 use crate::place::{Listing, Place};
 use crate::prune::{self, Plan};
+use crate::remote::Upload;
 use crate::seal::{self, Keys, Sealer};
 use crate::settings::{Compress, Settings};
 use crate::source::{Kind, Source};
@@ -155,6 +156,7 @@ struct Target {
     url: String,
     open: Option<Open>,
     writer: Option<Writer>,
+    upload: Option<Box<dyn Upload>>,
     error: Option<Error>,
     /// Paths of what is there already, and useless unless all goes well.
     unfinished: Vec<String>,
@@ -176,6 +178,8 @@ impl Target {
     }
 
     fn fail(&mut self, e: Error, open: Open) {
+        // Removes what it has stored.
+        self.upload = None;
         let mut useless = std::mem::take(&mut self.unfinished);
         if let Some(writer) = self.writer.take() {
             useless.extend(writer.abandon());
@@ -222,6 +226,52 @@ impl Write for Tee<'_> {
         self.size += data.len() as u64;
         self.ctx.advance(data.len()).map_err(Error::into_io)?;
         Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Passes a file on to all places while it is made.
+struct Uploads<'a>(&'a mut [Target]);
+
+impl Uploads<'_> {
+    /// Not if one of the places can only take files that are complete.
+    fn begin(targets: &mut [Target], path: &str, expected: u64) -> Result<bool> {
+        let mut all = true;
+        for target in &mut *targets {
+            target.step(|target, open| {
+                target.upload = match all {
+                    true => open.place.upload(path, expected)?,
+                    false => None,
+                };
+                all &= target.upload.is_some();
+                Ok(())
+            });
+        }
+        if let Some(e) = all_failed(targets) {
+            return Err(e);
+        }
+        if !all {
+            targets.iter_mut().for_each(|t| t.upload = None);
+        }
+        Ok(all)
+    }
+}
+
+impl Write for Uploads<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        for target in &mut *self.0 {
+            target.step(|target, _| match &mut target.upload {
+                Some(upload) => Ok(upload.write_all(data)?),
+                None => Ok(()),
+            });
+        }
+        match all_failed(self.0) {
+            Some(e) => Err(e.into_io()),
+            None => Ok(data.len()),
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -293,6 +343,7 @@ pub fn backup(settings: &Settings, ctx: &Ctx) -> Result<Backup> {
             url: url.into(),
             open,
             writer: None,
+            upload: None,
             error,
             unfinished: Vec::new(),
             stored: 0,
@@ -353,7 +404,7 @@ pub fn backup(settings: &Settings, ctx: &Ctx) -> Result<Backup> {
             &run,
             &mut targets,
             settings,
-            sealer,
+            (sealer, info.size.unwrap_or(0)),
             ctx,
         ),
     };
@@ -481,7 +532,7 @@ fn dump_files(
     run: &Run,
     targets: &mut [Target],
     settings: &Settings,
-    sealer: Option<Sealer>,
+    (sealer, size): (Option<Sealer>, u64),
     ctx: &Ctx,
 ) -> Result<()> {
     let stage = TempDir::new(settings.temp_dir.as_deref())?;
@@ -492,14 +543,56 @@ fn dump_files(
     let earlier = earlier
         .filter(|r| r.series() == run.series())
         .max_by_key(|r| r.time());
-    sys::ensure_space(stage.path(), earlier.map_or(0, |r| r.stored))?;
+    let earlier = earlier.map_or(0, |r| r.stored);
     let mut files = Vec::new();
+    let mut staged = false;
     for n in 0..parts.len() {
         let compress = around(&parts[n].format, settings.compression());
         let sealed = if sealer.is_some() { seal::SUFFIX } else { "" };
         let ending = codec::suffix(compress).to_string() + sealed;
         let path = file_name(run, parts, n, &ending);
         let (threads, long) = (settings.compress_threads, settings.compress_long);
+        // An archive goes straight to where it stays, as its index is at its end. But
+        // whoever names a directory for temporary files wants to have them.
+        if parts[n].format == "drain" && settings.temp_dir.is_none() {
+            let expected = size.max(earlier.saturating_mul(2));
+            if Uploads::begin(targets, &path, expected)? {
+                let written = {
+                    let out = Hashed::new(Uploads(targets));
+                    let inner = Encoder::new(out, sealer.as_ref(), compress, threads, long)?;
+                    let mut out = Counted {
+                        inner,
+                        ctx,
+                        size: 0,
+                    };
+                    engine.dump(&parts[n], &mut out)?;
+                    parts[n].size = out.size;
+                    out.inner.finish()?
+                };
+                for target in &mut *targets {
+                    target.step(|target, _| {
+                        if let Some(mut upload) = target.upload.take() {
+                            upload.finish()?;
+                        }
+                        target.unfinished.push(path.clone());
+                        Ok(())
+                    });
+                }
+                if let Some(e) = all_failed(targets) {
+                    return Err(e);
+                }
+                files.push(StoredFile {
+                    path,
+                    size: written.size,
+                    hash: written.hash.to_hex().to_string(),
+                });
+                continue;
+            }
+        }
+        if !staged {
+            sys::ensure_space(stage.path(), earlier)?;
+            staged = true;
+        }
         let file = stage.join(&path);
         let inner = Encoder::create(&file, sealer.as_ref(), compress, threads, long)?;
         let mut out = Counted {
@@ -519,7 +612,9 @@ fn dump_files(
     for target in &mut *targets {
         target.step(|target, open| {
             target.unfinished = files.iter().map(|f| f.path.clone()).collect();
-            open.place.put_large(stage.path())?;
+            if staged {
+                open.place.put_large(stage.path())?;
+            }
             target.stored = files.iter().map(|f| f.size).sum();
             target.run = Some(Run {
                 files: files.clone(),

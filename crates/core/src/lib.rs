@@ -34,6 +34,7 @@ mod json;
 mod net;
 mod place;
 mod prune;
+mod remote;
 pub mod schema;
 mod seal;
 mod settings;

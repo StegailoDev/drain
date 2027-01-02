@@ -4,6 +4,8 @@
 use crate::archive::read::{Local, ReadAt};
 use crate::error::{Context, Result, bail, err};
 use crate::event::Ctx;
+use crate::remote::s3::{self, S3};
+use crate::remote::{Limit, LocalUpload, Upload, ssh};
 use crate::settings::Settings;
 use std::collections::HashMap;
 use std::path::Path;
@@ -20,6 +22,8 @@ const STOPPING: Duration = Duration::from_secs(10);
 pub struct Place {
     url: String,
     cfg: dsync::Config,
+    keys: s3::Keys,
+    limit: Arc<Limit>,
     ctx: Ctx,
 }
 
@@ -92,7 +96,9 @@ impl Place {
         cfg.cancel = dsync::Cancel::new();
         Ok(Self {
             url,
+            limit: Arc::new(Limit::new(cfg.options.bwlimit)),
             cfg,
+            keys: settings.s3_keys.clone(),
             ctx: ctx.clone(),
         })
     }
@@ -219,19 +225,82 @@ impl Place {
         Ok(())
     }
 
+    fn s3(&self, bucket: &str) -> Result<Arc<S3>> {
+        Ok(Arc::new(S3::new(
+            bucket,
+            &self.cfg,
+            &self.keys,
+            self.limit.clone(),
+        )?))
+    }
+
+    fn host(&self, target: String) -> ssh::Host {
+        ssh::Host {
+            command: self.cfg.ssh.clone(),
+            target,
+            retries: self.cfg.retries,
+            limit: self.limit.clone(),
+        }
+    }
+
+    /// `None` if it does not work like this, and the job has not been stopped: dsync may
+    /// know better, or has a better error.
+    fn or_dsync<T>(&self, what: &str, result: Result<T>) -> Result<Option<T>> {
+        match result {
+            Ok(result) => Ok(Some(result)),
+            Err(e) => {
+                self.ctx.check()?;
+                self.ctx.info(format!("{}: {what}, as {e}", self.url));
+                Ok(None)
+            }
+        }
+    }
+
+    /// Stores a file while it is made, if that is possible. `expected` is about how large
+    /// it will be.
+    pub fn upload(&self, path: &str, expected: u64) -> Result<Option<Box<dyn Upload>>> {
+        use dsync::Location::{Local, S3, Ssh};
+        let ctx = &self.ctx;
+        let upload = match dsync::Location::parse(&self.url)? {
+            Local(dir) => return Ok(Some(Box::new(LocalUpload::new(&dir, path)?))),
+            S3(place) => self.s3(&place.bucket).and_then(|s3| {
+                let key = key_of(&place.key, path);
+                Ok(Box::new(s3::ObjectUpload::new(s3, key, expected, ctx.clone())?) as _)
+            }),
+            Ssh { target, path: dir } => {
+                let upload = ssh::FarUpload::new(self.host(target), &dir, path, ctx);
+                upload.map(|upload| Box::new(upload) as _)
+            }
+            _ => return Ok(None),
+        };
+        self.or_dsync("needs a temporary copy", upload)
+    }
+
     /// Reads parts of a file without fetching it, where that is possible.
     pub fn read_at(&self, path: &str, all: &Listing) -> Result<Option<Arc<dyn ReadAt>>> {
         if !all.contains_key(path) {
             bail!(Corrupt, "{}/{path} is missing", self.url);
         }
-        Ok(match dsync::Location::parse(&self.url)? {
+        let (size, ctx) = (all[path], &self.ctx);
+        let file = match dsync::Location::parse(&self.url)? {
             dsync::Location::Local(dir) => {
                 let path = Path::new(&dir).join(path);
                 let file = std::fs::File::open(&path).context(path.display())?;
-                Some(Arc::new(Local::new(file)?))
+                return Ok(Some(Arc::new(Local::new(file)?)));
             }
-            _ => None,
-        })
+            dsync::Location::S3(place) => self.s3(&place.bucket).and_then(|s3| {
+                let object = s3::Object::new(s3, key_of(&place.key, path), size, ctx.clone());
+                // Whether it can be read like this.
+                object.read_at(0, &mut [0; 1][..size.min(1) as usize])?;
+                Ok(Arc::new(object) as _)
+            }),
+            dsync::Location::Ssh { target, path: dir } => {
+                let file = ssh::FarFile::new(self.host(target), &dir, path, ctx);
+                file.map(|file| Arc::new(file) as _)
+            }
+            _ => return Ok(None),
+        };
+        self.or_dsync("has to be fetched as a whole", file)
     }
 
     /// Makes the local directory `to` the same as the directory `dir` there, except
@@ -283,6 +352,13 @@ impl Place {
             }
         }
         Ok(0)
+    }
+}
+
+fn key_of(dir: &str, name: &str) -> String {
+    match dir.trim_end_matches('/') {
+        "" => name.into(),
+        dir => format!("{dir}/{name}"),
     }
 }
 

@@ -15,7 +15,7 @@ use rustls::{
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CONNECT: Duration = Duration::from_secs(20);
 
@@ -26,6 +26,8 @@ impl<T: Read + Write + Send> Duplex for T {}
 pub struct Stream {
     inner: Box<dyn Duplex>,
     ctx: Ctx,
+    /// How long to wait for the next byte. `None` for as long as it takes.
+    pub patience: Option<Duration>,
     /// `TLS 1.3, TLS13_AES_256_GCM_SHA384`
     pub tls: Option<String>,
 }
@@ -35,6 +37,7 @@ impl Stream {
         Ok(Self {
             inner: Box::new(connect(host, port)?),
             ctx: ctx.clone(),
+            patience: None,
             tls: None,
         })
     }
@@ -47,6 +50,7 @@ impl Stream {
         Ok(Self {
             inner: Box::new(stream),
             ctx: ctx.clone(),
+            patience: None,
             tls: None,
         })
     }
@@ -85,6 +89,7 @@ impl Stream {
         Ok(Self {
             inner: Box::new(StreamOwned::new(connection, tcp)),
             ctx: ctx.clone(),
+            patience: None,
             tls: Some(format!("{version}, {suite}")),
         })
     }
@@ -97,9 +102,15 @@ fn waiting(e: &io::Error) -> bool {
 
 impl Read for Stream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let start = Instant::now();
         loop {
             match self.inner.read(buf) {
-                Err(e) if waiting(&e) => self.ctx.check().map_err(Error::into_io)?,
+                Err(e) if waiting(&e) => {
+                    self.ctx.check().map_err(Error::into_io)?;
+                    if self.patience.is_some_and(|p| start.elapsed() > p) {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                }
                 result => return result,
             }
         }

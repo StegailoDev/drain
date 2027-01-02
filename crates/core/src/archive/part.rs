@@ -280,7 +280,12 @@ pub fn of_schema(schema: &Schema, names: &[Name], columns: Option<&[String]>) ->
                 continue;
             };
             if schema.table(&of).is_some() || schema.views.iter().any(|v| v.name == of) {
-                let e = err!(Usage, "{}.{} has rows of {of} as its values", t.name, c.name);
+                let e = err!(
+                    Usage,
+                    "{}.{} has rows of {of} as its values",
+                    t.name,
+                    c.name
+                );
                 return Err(e.with_hint("choose that table too, or leave out the column"));
             }
         }

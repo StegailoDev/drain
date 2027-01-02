@@ -175,6 +175,7 @@ pub struct Settings {
     pub check: bool,
     /// How to reach the places.
     pub place: dsync::Config,
+    pub(crate) s3_keys: crate::remote::s3::Keys,
     pub events: Events,
     pub cancel: Cancel,
 }
@@ -219,6 +220,7 @@ impl Default for Settings {
             orm: None,
             check: false,
             place,
+            s3_keys: Default::default(),
             events: Events::default(),
             cancel: Cancel::default(),
         }
@@ -409,7 +411,15 @@ impl Settings {
             "orm" => self.orm = Some(value.parse()?),
             "check" => self.check = flag(value)?,
             "s3-access-key" | "s3-secret-key" | "s3-session-token" => {
-                self.place.set(name, secret(value)?.expose())?
+                let key = secret(value)?;
+                self.place.set(name, key.expose())?;
+                let keys = &mut self.s3_keys;
+                let of = match name {
+                    "s3-access-key" => &mut keys.access,
+                    "s3-secret-key" => &mut keys.secret,
+                    _ => &mut keys.session,
+                };
+                *of = Some(key);
             }
             "place-token" => self.place.set("token", secret(value)?.expose())?,
             "place-ssh" => self.place.set("ssh", value)?,

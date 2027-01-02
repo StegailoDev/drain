@@ -17,19 +17,25 @@ pub struct Written {
 }
 
 /// Hashes and counts what is written to a file.
-pub struct Hashed {
-    file: BufWriter<File>,
+pub struct Hashed<W: Write = File> {
+    file: BufWriter<W>,
     hasher: blake3::Hasher,
     size: u64,
 }
 
 impl Hashed {
     pub fn create(path: &Path) -> Result<Self> {
-        Ok(Self {
-            file: BufWriter::with_capacity(256 << 10, private_file(path)?),
+        Ok(Self::new(private_file(path)?))
+    }
+}
+
+impl<W: Write> Hashed<W> {
+    pub fn new(out: W) -> Self {
+        Self {
+            file: BufWriter::with_capacity(256 << 10, out),
             hasher: blake3::Hasher::new(),
             size: 0,
-        })
+        }
     }
 
     pub fn finish(mut self) -> Result<Written> {
@@ -41,7 +47,7 @@ impl Hashed {
     }
 }
 
-impl Write for Hashed {
+impl<W: Write> Write for Hashed<W> {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
         let n = self.file.write(data)?;
         self.hasher.update(&data[..n]);
@@ -130,7 +136,9 @@ impl Encoder<Hashed> {
     ) -> Result<Self> {
         Self::new(Hashed::create(path)?, sealer, compress, threads, long)
     }
+}
 
+impl<W: Write> Encoder<Hashed<W>> {
     pub fn finish(self) -> Result<Written> {
         self.into_inner()?.finish()
     }
