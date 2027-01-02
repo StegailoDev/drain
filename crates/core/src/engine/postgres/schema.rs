@@ -221,7 +221,9 @@ fn sequences(major: u32, class: &str, of_class: &str) -> String {
     if major < 10 {
         // The rest is in the sequence itself, see `numbers`.
         return format!(
-            "SELECT n.nspname AS schema, c.relname AS name, {owner} FROM {class} WHERE c.relkind='S' AND {OWN} AND {of_class}"
+            "SELECT n.nspname AS schema, c.relname AS name, {owner}, \
+             has_schema_privilege(n.oid, 'USAGE') AND has_table_privilege(c.oid, 'SELECT') AS readable \
+             FROM {class} WHERE c.relkind='S' AND {OWN} AND {of_class}"
         );
     }
     format!(
@@ -236,6 +238,9 @@ fn sequences(major: u32, class: &str, of_class: &str) -> String {
 pub fn numbers(answer: &str) -> Option<String> {
     let names = answer.lines().filter_map(|line| {
         let row: Json = serde_json::from_str(line.strip_prefix("sequence\t")?).ok()?;
+        if !yes(&row, "readable") {
+            return None;
+        }
         let name = Name::new(string(&row, "schema"), string(&row, "name"));
         let (schema, table) = (text::quote(&name.schema), text::quote(&name.name));
         Some(format!(
@@ -246,7 +251,7 @@ pub fn numbers(answer: &str) -> Option<String> {
         ))
     });
     let script = names.collect::<Vec<_>>().join("\n");
-    (!script.is_empty()).then_some(script)
+    (!script.is_empty()).then(|| format!("\\set ON_ERROR_STOP 1\n{script}"))
 }
 
 /// The options of a column. Servers since version 16 may keep a number of their own among them,
@@ -841,6 +846,11 @@ pub fn read(answer: &str, major: u32) -> Result<Found> {
             Json::Null => Type::BigInt,
             ty => type_from(ty),
         };
+        if row["readable"] == false {
+            let what =
+                format!("where sequence {name} starts and ends, as this user may not read it");
+            found.left_out.push(what);
+        }
         let owner = &row["owner"];
         let owned_by = pair(owner).zip(owner[2].as_str().map(str::to_string));
         let sequence = Sequence {

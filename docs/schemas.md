@@ -228,7 +228,8 @@ let user = schema_queries::get_user(&pool, 42).await?;
 ## Rights
 
 drain reads the catalog in one transaction that cannot write, so it sees one moment. Any user
-who may connect may read it. It needs `psql`, which [it gets by itself](how-it-works.md#where-the-tools-come-from)
+who may connect may read it; only in PostgreSQL 9.6, where a sequence starts and ends is for those
+who may read the sequence, and drain warns if that is missing. It needs `psql`, which [it gets by itself](how-it-works.md#where-the-tools-come-from)
 if there is none. It has been tried with PostgreSQL 9.6, 13, 16, 18 and 19.
 
 Other databases are not supported yet.

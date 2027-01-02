@@ -235,5 +235,32 @@ fn small_things() {
         replace_word("n::int > 0 AND an::int < n::int[1]", "n::int", "n"),
         "n > 0 AND an::int < n::int[1]"
     );
-    assert_eq!(string("a\"b\\\n\u{1}"), "\"a\\\"b\\\\\\n \"");
+    assert_eq!(string("a\"b\\\n\u{1}"), "\"a\\\"b\\\\\\n\\u0001\"");
+}
+
+#[test]
+fn no_text_gets_out() {
+    // All of these end a line in one of the languages, and a comment with it.
+    let ends = [
+        "\n", "\r", "\r\n", "\u{b}", "\u{c}", "\u{85}", "\u{2028}", "\u{2029}",
+    ];
+    let text: String = ends.iter().map(|end| format!("x{end}evil()")).collect();
+    let mut schema = Schema::parse(SCHEMA).unwrap();
+    schema.enums[0].comment = Some(text.clone());
+    for table in &mut schema.tables {
+        table.comment = Some(text.clone());
+        table.columns[0].comment = Some(text.clone());
+    }
+    for orm in Orm::ALL {
+        let code = schema.to_code(orm).text;
+        let ends = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+        for line in code.split(ends).filter(|l| l.contains("evil()")) {
+            let before = line.split("evil()").next().unwrap();
+            let quotes = before.replace("\\\"", "").matches('"').count();
+            let comment = ["//", "#"].iter().any(|c| line.trim_start().starts_with(c));
+            assert!(comment || quotes % 2 == 1, "{orm}: {line:?}");
+        }
+    }
+    // The file has them all, too.
+    assert_eq!(Schema::parse(&schema.to_text()).unwrap(), schema);
 }

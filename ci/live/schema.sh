@@ -42,6 +42,15 @@ test_version() {
   same "the same fingerprint" "$first" "$(fingerprint "$WORK/out")"
   works "the same file" cmp "$WORK/a.drn" "$WORK/two.drn"
 
+  # Everybody may read a schema, but before version 10 not what is in sequences.
+  sql -d one -c "CREATE ROLE reader LOGIN PASSWORD 'pass'"
+  works "init without rights" "$DRAIN" init "$(echo "$U" | sed 's/postgres:pass/reader:pass/')/one" "$WORK/reader.drn" --json
+  if [ "${1%%.*}" -lt 10 ]; then
+    if grep -q 'where sequence app.ticket starts' "$WORK/out"; then ok "says what it may not read"; else bad "says what it may not read"; fi
+  else
+    same "the same fingerprint without rights" "$first" "$(fingerprint "$WORK/out")"
+  fi
+
   fails "init over a file" conflict "$DRAIN" init "$U/one" "$WORK/a.drn"
   works "unless it may" "$DRAIN" init "$U/one" "$WORK/a.drn" --replace
   fails "no such database" not_found "$DRAIN" init "$U/nothing" "$WORK/c.drn"

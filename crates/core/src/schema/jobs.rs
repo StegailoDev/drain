@@ -70,7 +70,7 @@ pub fn load(from: &Secret, settings: &Settings, ctx: &Ctx) -> Result<Loaded> {
     let found = engine::open(&source, settings, false, ctx)?.schema()?;
     if !found.left_out.is_empty() {
         ctx.warn(format!(
-            "not read from {source}, as drain has neither words nor SQL for it: {}",
+            "this is in {source}, but not in the schema that drain has read: {}",
             found.left_out.join(", ")
         ));
     }

@@ -510,8 +510,9 @@ fn string(text: &str) -> String {
             '\n' => out += "\\n",
             '\r' => out += "\\r",
             '\t' => out += "\\t",
-            // A database has no other ones in names; text may.
-            c if c.is_control() => out.push(' '),
+            c if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') => {
+                out += &format!("\\u{:04x}", c as u32);
+            }
             c => out.push(c),
         }
     }
@@ -519,9 +520,18 @@ fn string(text: &str) -> String {
     out
 }
 
+/// The lines of a comment, for a language where one ends at any of these characters.
+/// Otherwise, the rest would be code.
+fn lines(text: &str) -> Vec<String> {
+    let text = text.replace("\r\n", "\n");
+    let ends = |c: char| c.is_control() && c != '\t' || matches!(c, '\u{2028}' | '\u{2029}');
+    let text = text.strip_suffix('\n').unwrap_or(&text);
+    text.split(ends).map(str::to_string).collect()
+}
+
 /// A comment of the database as one of the code, which ends with its line.
 fn remark(out: &mut String, comment: &Option<String>, before: &str) {
-    for line in comment.iter().flat_map(|c| c.lines()) {
+    for line in comment.iter().flat_map(|c| lines(c)) {
         *out += format!("{before} {line}").trim_end();
         out.push('\n');
     }

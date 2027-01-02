@@ -202,7 +202,9 @@ fn template(sql: &str) -> String {
     let sql = sql
         .replace('\\', "\\\\")
         .replace('`', "\\`")
-        .replace("${", "\\${");
+        .replace("${", "\\${")
+        // Which a template would take for the end of a line.
+        .replace('\r', "\\r");
     format!("sql`{sql}`")
 }
 
