@@ -1180,6 +1180,22 @@ fn open_archive(path: &Path, keys: &Keys, settings: &Settings) -> Result<Opened>
     opened.map_err(|e| e.context(path.display()))
 }
 
+/// The schema in an archive, and what that does not have. `None` if the file is something
+/// else.
+pub fn schema_of_archive(
+    path: &Path,
+    settings: &Settings,
+) -> Result<Option<(String, Vec<String>)>> {
+    let keys = Keys::from(settings)?;
+    let mut input = decode(File::open(path).context(path.display())?, &keys)?;
+    if !archive::is_archive(input.fill_buf().map_err(broken)?) {
+        return Ok(None);
+    }
+    let opened = open_archive(path, &keys, settings)?;
+    let schema = opened.archive.schema().context(path.display())?;
+    Ok(Some((schema, opened.archive.index().missing.clone())))
+}
+
 fn restore_archive(path: &Path, keys: &Keys, settings: &Settings, ctx: &Ctx) -> Result<Restored> {
     let to = Destination::new(settings, Some("postgres"), ctx)?;
     let Destination::Database(engine, _) = &to else {

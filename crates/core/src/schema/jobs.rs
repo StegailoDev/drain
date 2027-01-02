@@ -55,6 +55,14 @@ pub fn load(from: &Secret, settings: &Settings, ctx: &Ctx) -> Result<Loaded> {
         if let Some((scheme, _)) = text.split_once("://") {
             bail!(Usage, "{scheme}:// is neither a database nor a file");
         }
+        if let Some((schema, left_out)) = crate::jobs::schema_of_archive(Path::new(text), settings)?
+        {
+            return Ok(Loaded {
+                schema: Schema::parse(&schema).context(text)?,
+                source: text.into(),
+                left_out,
+            });
+        }
         let bytes = fs::read(text).context(text)?;
         let schema = String::from_utf8(bytes)
             .map_err(|_| err!(Syntax, "this is no text"))

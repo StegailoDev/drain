@@ -35,6 +35,7 @@ whole() {
   works "restore into a new database" "$DRAIN" restore "$WORK/place" "$U/two"
   same_rows "the same bit by bit" "$WORK/one" two
   works "the same schema" "$DRAIN" diff "$U/one" "$U/two"
+  works "the schema in the archive" "$DRAIN" diff "$WORK/place/$(ls "$WORK/place" | grep drain)" "$U/two"
   fails "restore over data" conflict "$DRAIN" restore "$WORK/place" "$U/two"
   sql -d two -c 'DELETE FROM sales' -c 'CREATE TABLE left_over(x int)' -c 'SELECT lo_unlink(5001), lo_create(77)' >/dev/null
   works "replace" "$DRAIN" restore "$WORK/place" "$U/two" --replace
@@ -143,6 +144,7 @@ damaged() {
   same "leaves what was there" 1 "$(sql -d broken -c 'SELECT x FROM mine')"
   fails "export of a damaged archive" corrupt "$DRAIN" export "$WORK/bad.drain" --out "$WORK/bad.sql"
   if [ -e "$WORK/bad.sql" ]; then bad "leaves no file"; else ok "leaves no file"; fi
+  works "whatever is damaged" python3 "$HERE/damage.py" "$DRAIN" "$FILE" 300
   head -c $((size - 100)) "$FILE" >"$WORK/cut.drain"
   fails "an archive without its end" corrupt "$DRAIN" restore "$WORK/cut.drain" "$U/broken" --replace
   # A view that cannot be filled any more fails when all rows are there.
@@ -157,6 +159,7 @@ refused() {
   fails "too much compression" usage "$DRAIN" backup "$U/one" "$WORK/no" --format drain --compress zstd:20
   fails "gzip" usage "$DRAIN" backup "$U/one" "$WORK/no" --format drain --compress gzip
   fails "rows without a schema" usage "$DRAIN" backup "$U/one" "$WORK/no" --format drain --data-only
+  fails "some columns" usage "$DRAIN" backup "$U/one" "$WORK/no" --format drain --table sales --column id
   fails "arguments for pg_dump" usage "$DRAIN" backup "$U/one" "$WORK/no" --format drain --tool-arg=-x
   fails "another database" incompatible "$DRAIN" restore "$FILE" "$WORK/app.db"
   works "a dump of pg_dump" "$DRAIN" backup "$U/one" "$WORK/custom" --table sales

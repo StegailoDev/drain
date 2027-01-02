@@ -436,7 +436,12 @@ impl Settings {
     }
 
     /// Finds settings that contradict each other, before anything is done.
+    /// Whether the settings of a backup or a dump go together.
     pub(crate) fn agree(&self) -> Result<()> {
+        if !self.columns.is_empty() {
+            let e = err!(Usage, "a backup has all columns of a table");
+            return Err(e.with_hint("column chooses what restore and export take out of it"));
+        }
         if self.format.as_deref() == Some("drain") {
             if self.incremental {
                 let e = err!(Usage, "backups of the format drain are always full");
