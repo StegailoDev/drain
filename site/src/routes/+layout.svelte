@@ -7,6 +7,7 @@
 	let { children } = $props();
 	const LINKS = [
 		['/docs', 'Docs', resolve('/docs/[slug]', { slug: 'getting-started' }) + '/'],
+		['/roadmap', 'Roadmap', resolve('/roadmap') + '/'],
 		['/releases', 'Releases', resolve('/releases') + '/']
 	];
 </script>

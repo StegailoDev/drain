@@ -3,7 +3,7 @@ import { createHighlighter } from 'shiki';
 
 const highlighter = await createHighlighter({
 	themes: ['github-light', 'github-dark'],
-	langs: ['sh', 'powershell', 'rust', 'c', 'python', 'toml', 'json', 'ini']
+	langs: ['sh', 'powershell', 'rust', 'c', 'python', 'toml', 'json', 'ini', 'diff']
 });
 
 export const highlight = (code, lang) =>

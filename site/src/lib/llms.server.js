@@ -1,5 +1,6 @@
 // What language models read about drain, see https://llmstxt.org
 import { menu, texts } from '#lib/docs.server.js';
+import { VERSIONS } from '#lib/roadmap.js';
 import { REPO, SITE } from '#lib/site.js';
 import guide from '../../../crates/cli/src/guide.md?raw';
 
@@ -11,6 +12,14 @@ const below = (text) =>
 		// Not the comments in code.
 		.replace(/^```.*?^```|^#/gms, (found) => (found === '#' ? '##' : found))
 		.replace(/\]\(([\w-]+)\.md(#[^)]*)?\)/g, (_, slug, anchor = '') => `](${SITE}/docs/${slug}/${anchor})`);
+
+/** Nobody shall take a plan for something that works. */
+const roadmap = `## Roadmap
+
+Planned, and not in drain yet. None of these commands exists. Details: ${SITE}/roadmap/
+
+${VERSIONS.map((v) => `- ${v.version}, ${v.title}: ${v.text}`).join('\n')}
+`;
 
 const head = `# drain
 
@@ -30,6 +39,7 @@ ${below(guide.trim())}
 ## Documentation
 
 ${links}
+- [Roadmap: what is planned, and does not work yet](${SITE}/roadmap/)
 - [All of it as one file](${SITE}/llms-full.txt)
 - [Source code](${REPO})
 `);
@@ -40,4 +50,5 @@ ${links}
 - [Source code](${REPO})
 
 ${below(texts(...menu.map(({ slug }) => slug)))}
-`);
+
+${roadmap}`);

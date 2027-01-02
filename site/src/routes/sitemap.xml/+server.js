@@ -4,7 +4,7 @@ import { SITE } from '#lib/site.js';
 export const prerender = true;
 export const trailingSlash = 'never';
 
-const PAGES = ['/', '/releases/', ...slugs.map((slug) => `/docs/${slug}/`)];
+const PAGES = ['/', '/releases/', '/roadmap/', ...slugs.map((slug) => `/docs/${slug}/`)];
 
 export const GET = () =>
 	new Response(
