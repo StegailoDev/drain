@@ -9,6 +9,9 @@ drain restore FILE TARGET         restore a dump, also one of another program
 drain verify  PLACE[#ID]          read a backup and compare all checksums
 drain prune   PLACE… --keep N     remove old backups
 drain dump    DATABASE [FILE]     write one dump, as in shop.sql.zst, or to stdout
+drain init    DATABASE [FILE]     write its schema into a file, schema.drn by default
+drain diff    A B                 compare two schemas: databases, or files
+drain generate SOURCE --orm NAME  make code from the schema of a database or file
 drain tools                       show which pg_dump, mysqldump, … are there
 drain tools   ENGINE[:VERSION]…   get them before they are needed: postgres:16 mysql
 drain keygen  [FILE]              make a pair of keys for --encrypt-to
@@ -23,6 +26,8 @@ others have it, and the exit status is `23`.
 
 `env:NAME` and `file:PATH` stand for a value that is there: for databases, places, passwords
 and keys.
+
+The commands about schemas are for PostgreSQL. They have [a page of their own](schemas.md).
 
 ## What is stored
 
@@ -84,6 +89,17 @@ does the same for all names and both kinds. With `-n` it only shows what it woul
 Both also remove what backups have left that were [killed](how-it-works.md#after-an-interruption).
 
 Days begin at midnight UTC.
+
+## Schemas
+
+| option | |
+|---|---|
+| `--orm NAME` | `generate`: what for, `drizzle`, `prisma`, `sqlalchemy`, `gorm` or `sqlx` |
+| `--out FILE` | `generate`: the file, by default stdout |
+| `--check` | `generate`: write nothing, and end with `3` if the file is out of date |
+| `--replace` | `init`: write over a file; `generate`: over one that drain has not made |
+
+`drain init DATABASE -` writes to stdout.
 
 ## How it is done
 
@@ -182,5 +198,6 @@ What the command line says goes before the file.
 | `0` | done |
 | `1` | failed |
 | `2` | the command makes no sense |
+| `3` | `diff`: the schemas are not the same; `generate --check`: the file is out of date |
 | `23` | the backup is made, but some places do not have it |
 | `130` | interrupted; no unfinished backup stays |

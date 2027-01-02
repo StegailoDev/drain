@@ -35,7 +35,7 @@ typedef void (*drain_event_fn)(void *user, int kind, const char *text);
 /* `bytes` is what the database has sent so far. */
 typedef void (*drain_progress_fn)(void *user, uint64_t bytes, double elapsed_seconds);
 
-/* Version of the library, such as "0.1.0". */
+/* Version of the library, such as "0.2.0". */
 const char *drain_version(void);
 
 drain *drain_new(void);
@@ -63,12 +63,19 @@ void drain_on_progress(drain *job, drain_progress_fn callback, void *user);
  *   "check"    connects to the database "from"
  *   "dump"     the database "from" into the file "to"
  *   "list", "verify", "prune"   the backups at the place "to"
+ *   "init"     the schema of the database "from" into the file "out", which is
+ *              schema.drn if it is not set
+ *   "diff"     compares the schemas "from" and "to", databases or files
+ *   "generate" code for "orm" into the file "out", from the schema "from"
  *   "tools"    which programs of databases are there
  *
  * `result`, if not NULL, is set to what has happened as JSON, or to NULL after
  * an error. It stays valid until the next drain_run() or drain_free() of this
  * job. The fields are those of `drain COMMAND --json`; list, prune and tools
  * give an array.
+ *
+ * "diff", and "generate" with "check", return DRAIN_OK also if two things are
+ * not the same: "same" and "changed" in the result say so.
  */
 int drain_run(drain *job, const char *command, const char **result);
 
@@ -84,7 +91,7 @@ const char *drain_last_error(void);
 /*
  * The same for programs: usage, not_found, permission_denied, authentication,
  * connection, tool_missing, tool_failed, incompatible, conflict, busy, corrupt,
- * disk_full, cancelled or other.
+ * syntax, disk_full, cancelled or other.
  */
 const char *drain_last_error_code(void);
 

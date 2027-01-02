@@ -6,9 +6,11 @@ Redis and Valkey. One command does one thing and ends. It never asks, and never 
 ## Rules
 
 1. Add `--json` to every command. Each line of stdout is an object with `event`. The last
-   one is the result (`check`, `backup`, `run`, `restore`, `verify`, `prune`, `dump`, `update`) or
+   one is the result (`check`, `backup`, `run`, `restore`, `verify`, `prune`, `dump`, `init`,
+   `diff`, `generate`, `update`) or
    `{"event":"error","code":…,"message":…,"hint":…}`.
-2. Trust the exit status: 0 done, 1 failed, 2 wrong usage, 23 some places have no backup.
+2. Trust the exit status: 0 done, 1 failed, 2 wrong usage, 3 compared and not
+   the same (`diff`, `generate --check`), 23 some places have no backup.
 3. Do not put passwords into commands. Use `env:NAME` or `file:PATH` in their place:
    `drain backup env:DATABASE_URL s3://backups/shop`.
 4. `restore` refuses to touch a database with data. Only add `--replace` if the user has
@@ -26,6 +28,21 @@ drain verify s3://backups/shop --json                      # read it, compare ch
 drain restore s3://backups/shop env:NEW_DATABASE_URL --json
 drain restore 's3://backups/shop#20261231T030000Z' out/    # the dump itself, as a file
 ```
+
+## Schemas (PostgreSQL)
+
+```sh
+drain init env:DATABASE_URL schema.drn --json              # its schema as a short file
+drain init env:DATABASE_URL -                              # the same to read it at once
+drain diff schema.drn env:DATABASE_URL --json              # `same`, `changes`; exit status 0 or 3
+drain generate env:DATABASE_URL --orm drizzle --out schema.ts --json
+```
+
+- `--orm` is `drizzle`, `prisma`, `sqlalchemy`, `gorm` or `sqlx`. A schema file works as well as a
+  database. Do not edit what is generated; run it again. With `sqlx`, `*_queries.rs` beside it
+  is for the user to edit.
+- `limits` lists what the code cannot say, such as views or checks. Tell the user about those that matter.
+- None of these changes a database, and drain cannot migrate one yet.
 
 ## Choices
 
@@ -45,6 +62,6 @@ drain restore 's3://backups/shop#20261231T030000Z' out/    # the dump itself, as
 
 `usage`, `not_found`, `permission_denied`, `authentication`, `connection`, `tool_missing`,
 `tool_failed`, `incompatible`, `conflict` (data in the way), `busy` (another drain at the
-same place), `corrupt`, `disk_full`, `cancelled`, `other`. `hint` says what may help.
+same place), `corrupt`, `syntax` (in a schema file), `disk_full`, `cancelled`, `other`. `hint` says what may help.
 
 All options: `drain --help`. Documentation: https://drain.stegailo.com/llms.txt

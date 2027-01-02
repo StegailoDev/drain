@@ -12,6 +12,15 @@ let backup = drain::backup(&settings)?;
 println!("{}: {} bytes", backup.run.label(), backup.run.stored);
 ```
 
+It also reads the schema of a PostgreSQL database, writes it down, compares two of them, and makes
+code for Drizzle, Prisma, SQLAlchemy, GORM and sqlx:
+
+```rust
+let schema = drain::read_schema(&settings)?;
+println!("{}", schema.to_text());
+println!("{}", schema.to_code(drain::Orm::Sqlx).text);
+```
+
 Every function has an `_async` twin that works in any runtime. See the
 [guide](https://drain.stegailo.com/docs/rust/).
 

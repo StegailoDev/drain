@@ -15,10 +15,12 @@ itself when `master` changes, and it gets the list of releases from GitHub when 
    tests with real databases:
 
    ```sh
-   cargo build -p drain-cli --target x86_64-unknown-linux-musl
+   cargo build -p drain-cli -p drain-core --bins --examples --target x86_64-unknown-linux-musl
    DRAIN=$PWD/target/x86_64-unknown-linux-musl/debug/drain ci/live/run.sh
    ```
 
+   `generate:…` runs code for each library in the Docker image of its language. It keeps the packages
+   in `$GENERATE_CACHE`, if that is set, and takes another PostgreSQL with `POSTGRES=13`.
    `ci/live/run.sh places:bucket` tries a real bucket, see `ci/live/places.sh`, and
    `ci/live/update.sh -` tries `drain update`. `ci/image.sh DRAIN drain:test` builds the Docker
    image, and `ci/live/image.sh drain:test` tries it.

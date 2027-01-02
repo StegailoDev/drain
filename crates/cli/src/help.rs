@@ -9,6 +9,10 @@ drain: database backups with one command
   drain restore PLACE[#ID] DATABASE restore the newest one, or another
   drain verify  PLACE[#ID]          read it and compare all checksums
 
+  drain init    DATABASE            write its schema into schema.drn
+  drain diff    A B                 compare two schemas
+  drain generate DATABASE --orm X   code for drizzle, prisma, sqlalchemy, gorm, sqlx
+
 DATABASE is postgres://, mysql://, mariadb://, mongodb://, redis://, valkey:// or an
 SQLite file. PLACE is a directory, HOST:PATH, dsync://HOST/PATH or s3://BUCKET/PATH.
 
@@ -31,6 +35,9 @@ Usage:
   drain verify  PLACE[#ID]          read a backup and compare all checksums
   drain prune   PLACE… --keep N     remove old backups
   drain dump    DATABASE [FILE]     write one dump, as in shop.sql.zst, or to stdout
+  drain init    DATABASE [FILE]     write its schema into a file, schema.drn by default
+  drain diff    A B                 compare two schemas: databases, or files
+  drain generate SOURCE --orm NAME  make code from the schema of a database or file
   drain tools                       show which pg_dump, mysqldump, … are there
   drain tools   ENGINE[:VERSION]…   get them before they are needed: postgres:16 mysql
   drain keygen  [FILE]              make a pair of keys for --encrypt-to
@@ -82,8 +89,13 @@ What is kept (without these, everything is):
   -n, --dry-run            prune: only show what would be removed
                            update: only tell whether there is a newer version
 
+Schemas (PostgreSQL only):
+      --orm NAME           drizzle, prisma, sqlalchemy, gorm, sqlx
+      --out FILE           where the code goes (default: stdout)
+      --check              write nothing; exit status 3 if the file is out of date
+
 How it is done:
-      --replace            restore over data that is there
+      --replace            restore over data that is there; init, generate: over a file
       --jobs N             parallel connections, where the tools can do that
       --timeout TIME       give up after 90s, 10m, 2h
       --retries N          for lost connections to the place (default 3)
@@ -113,8 +125,8 @@ Other:
 
 (*) may be given several times.
 
-Exit status: 0 done, 1 failed, 2 wrong usage, 23 some places have no backup,
-130 interrupted. drain never schedules anything: use cron or a systemd timer.
+Exit status: 0 done, 1 failed, 2 wrong usage, 3 compared and not the same,
+23 some places have no backup, 130 interrupted. drain never schedules anything: use cron or a systemd timer.
 
   0 3 * * *  drain backup env:DATABASE_URL s3://backups/shop --daily 7 --weekly 4
 ";

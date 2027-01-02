@@ -17,6 +17,7 @@ this whole documentation is one text file: [llms-full.txt](https://drain.stegail
 | `0` | done |
 | `1` | failed; `code` tells why |
 | `2` | the command makes no sense, so trying it again is useless |
+| `3` | two schemas are not the same, or `generate --check` has found an old file |
 | `23` | the backup is made, but some places do not have it |
 | `130` | interrupted |
 
@@ -37,6 +38,9 @@ fields and events may be added, so ignore what you do not know.
 | `verify` | the last line of `drain verify` | `run`, `contents`, `elapsed_s` |
 | `prune` | `drain prune`: one for each place | `place`, `runs`, `bytes` |
 | `dump` | the last line of `drain dump` | `bytes` |
+| `init` | the last line of `drain init` | `file`, `text` (if there is no file), `fingerprint`, `tables`, `as_sql`, `left_out` |
+| `diff` | the last line of `drain diff` | `same`, `from`, `to`, `changes` |
+| `generate` | the last line of `drain generate` | `orm`, `file`, `text` (if there is no file), `changed`, `queries`, `queries_text`, `limits` |
 | `tool` | `drain tools`: one for each program | `engine`, `program`, `version`, `path`, `own` |
 | `update` | the last line of `drain update` | `installed` (the version before), `version` (the latest, or the one you asked for), `updated`, `path` |
 | `error` | the last line, if it failed | `code`, `message`, `hint` |
@@ -52,6 +56,11 @@ fields and events may be added, so ignore what you do not know.
   and `removed` lists the old backups that are gone now.
 * `contents` in `verify` is `false` if there was no key: then the checksums of the files are
   right, but nobody has looked inside.
+* `changes` in `diff` has for each thing its `change` (`added`, `removed` or `changed`), `kind`,
+  `table`, `name`, and its text `before` and `after`. `from` and `to` have a `fingerprint` each.
+* `limits` in `generate` has what the code [cannot say](schemas.md#code): `kind`, `table`, `name` and
+  `message`.
+* `as_sql` in `init` lists what the file has only as SQL, and `left_out` what it does not have at all.
 
 ## Errors
 
@@ -74,6 +83,7 @@ fields and events may be added, so ignore what you do not know.
 | `conflict` | there is data in the way |
 | `busy` | another drain is working at the same place |
 | `corrupt` | contents do not match their checksum |
+| `syntax` | a schema file that drain cannot read; the message has the line and column |
 | `disk_full` | no space left |
 | `cancelled` | interrupted, or it took longer than `--timeout` |
 | `other` | everything else |

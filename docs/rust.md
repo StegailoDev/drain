@@ -29,7 +29,7 @@ fn main() -> Result<(), drain::Error> {
 * `Settings::set("compress", "zstd:12")` takes the names of the [options](cli.md), for settings
   that come from a file or a form. `Settings::read` takes a whole
   [file](cli.md#files-with-options). `drain::NAMES` lists all names.
-* `backup`, `restore`, `list`, `verify`, `prune`, `check`, `dump`, `dump_to`, `tools` and `get_tools` do what
+* `backup`, `restore`, `list`, `verify`, `prune`, `check`, `dump`, `dump_to`, `init`, `diff`, `generate`, `tools` and `get_tools` do what
   the commands of the same names do, once. drain has no schedule: call it when you want a
   backup.
 * The library never prints and never asks. Install an `Events` handler to see warnings and
@@ -72,6 +72,33 @@ for run in drain::list(&settings)? {
     println!("{} {}", run.id, run.stored);
 }
 ```
+
+## Schemas
+
+[Schemas](schemas.md) of PostgreSQL can be read, compared and written without any file:
+
+```rust
+use drain::{Orm, Schema, Settings};
+
+let mut settings = Settings::default();
+settings.set("from", "env:DATABASE_URL")?;
+let schema: Schema = drain::read_schema(&settings)?;
+
+for table in &schema.tables {
+    println!("{}: {} columns", table.name, table.columns.len());
+}
+let text = schema.to_text();                       // what schema.drn has in it
+assert_eq!(Schema::parse(&text)?.fingerprint(), schema.fingerprint());
+let sql = schema.to_sql();                         // makes the same in an empty database
+let code = schema.to_code(Orm::Drizzle);           // code.text and code.limits
+for change in schema.changes(&other) {
+    println!("{} {} {}", change.what(), change.kind, change.name);
+}
+```
+
+`drain::diff` and `drain::generate` do the same with `from`, `to`, `orm`, `out` and `check` of the
+settings. That two schemas are not the same is no error: see `Diff::is_same()` and
+`Generated::changed`.
 
 ## Features
 

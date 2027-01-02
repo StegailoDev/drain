@@ -15,6 +15,10 @@ drain list    s3://backups/shop
 drain restore s3://backups/shop postgres://app@new/shop   # the newest one
 drain verify  s3://backups/shop                           # can all of it be read?
 drain dump    mysql://root@db/shop shop.sql.zst           # just a dump
+
+drain init     env:DATABASE_URL                           # the schema, as a short file
+drain diff     schema.drn env:DATABASE_URL                # has it changed?
+drain generate env:DATABASE_URL --orm drizzle --out schema.ts
 ```
 
 * **The right tools by themselves.** drain works with `pg_dump`, `mysqldump`,
@@ -27,6 +31,8 @@ drain dump    mysql://root@db/shop shop.sql.zst           # just a dump
   new, and yet each backup is complete by itself.
 * **Encrypted** with a password or with public keys, also ones that withstand quantum
   computers. The format is that of [age](https://age-encryption.org).
+* **Reads schemas** of PostgreSQL: [into a short file](docs/schemas.md), compares two of them, and makes
+  code for Drizzle, Prisma, SQLAlchemy, GORM and sqlx, straight from a database if you like.
 * **Does what it is told, once.** There is no daemon and no schedule. Cron or a systemd
   timer starts it, its options say what to store and what to keep, and the place holds
   nothing but files.
@@ -76,6 +82,7 @@ has tried drain yet.
 * [Getting started](docs/getting-started.md)
 * [Command line](docs/cli.md)
 * [Databases](docs/databases.md)
+* [Schemas](docs/schemas.md)
 * [Docker](docs/docker.md)
 * [Scripts and agents](docs/automation.md)
 * [Rust library](docs/rust.md)
