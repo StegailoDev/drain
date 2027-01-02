@@ -188,6 +188,48 @@ SQL
   same "only these" 4 "$(tables some)"
 }
 
+reader() { # read.py knows only docs/format.md. What it reads has to be what the server has.
+  python() { docker run --rm -v "$HERE:/t:ro" -v "$WORK:/w" -e PYTHONDONTWRITEBYTECODE=1 python:3-alpine python3 "$@"; }
+  for file in none zstd:19; do
+    works "another reader reads all, $file" python /t/read.py "/w/$file.drain" --check
+    works "and each table, $file" python /t/tables.py "/w/$file.drain" /w/read.sums /w/read.sql
+    sql -d one -f - <"$WORK/read.sql" 2>&1 | sed 's/ .*//' >"$WORK/server.sums"
+    if [ "$(wc -l <"$WORK/server.sums")" -lt 30 ]; then bad "the server has too few tables"; fi
+    same "as the server has them, $file" "others: " "others: $(paste -d' ' "$WORK/server.sums" "$WORK/read.sums" | awk '$1 != $NF')"
+  done
+}
+
+elsewhere() { # Another encoding, and the programs in the container of the server
+  for db in latin latin2; do sql -c "CREATE DATABASE $db ENCODING 'LATIN1' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0"; done
+  sql -c "CREATE DATABASE utf ENCODING 'UTF8' TEMPLATE template0"
+  sql -d latin <<'SQL'
+SET client_encoding = 'UTF8';
+CREATE TYPE "größe" AS ENUM ('klein', 'groß');
+CREATE TABLE "straße" (id int PRIMARY KEY, "für" text DEFAULT 'é', g "größe", gs "größe"[]);
+INSERT INTO "straße" VALUES (1, 'Köln \ £', 'groß', '{groß,klein}'), (2, NULL, NULL, NULL), (3, DEFAULT, 'klein', '{}');
+SQL
+  streets() { echo "SET client_encoding = 'UTF8'; SELECT * FROM \"straße\" ORDER BY id" | sql -d "$1" -f -; }
+  works "backup of LATIN1" "$DRAIN" dump "$U/latin" "$WORK/latin.drain"
+  for db in latin2 utf; do
+    works "restore into $db" "$DRAIN" restore "$WORK/latin.drain" "$U/$db"
+    same "the same in $db" "$(streets latin)" "$(streets "$db")"
+  done
+  works "a column with a name like that" "$DRAIN" restore "$WORK/latin.drain" "$U/utf" --table 'straße' --column id --column g --replace
+  works "export of LATIN1" "$DRAIN" export "$WORK/latin.drain" --out "$WORK/latin.sql" --json
+  same "counts rows" 3 "$(field rows)"
+  fresh utf
+  works "psql runs that too" sql -d utf -f - <"$WORK/latin.sql"
+  same "the same out of SQL" "$(streets latin)" "$(streets utf)"
+
+  inside=postgres://postgres:pass@localhost
+  works "backup in a container" "$DRAIN" dump "$inside/one" "$WORK/inside.drain" --container "$C"
+  fresh two
+  works "restore in a container" "$DRAIN" restore "$WORK/inside.drain" "$inside/two" --container "$C"
+  # Since the first look at it, a sequence has gone on.
+  rows one >"$WORK/now"
+  same_rows "the same through a container" "$WORK/now" two
+}
+
 moment() { # Somebody moves money all the time. Every moment has the same sum.
   sql -d moving <<'SQL'
 CREATE TABLE a AS SELECT i AS id, 100 AS n, repeat('x', 200) AS fill FROM generate_series(1, 30000) i;
@@ -229,10 +271,12 @@ test_version() {
   rows one >"$WORK/one"
   whole
   exported
+  reader
   parts "${1%%.*}"
   damaged
   refused
   told
+  elsewhere
   moment
 }
 
