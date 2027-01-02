@@ -335,6 +335,8 @@ const EARLY: &[&str] = &[
 struct Node {
     name: Option<Name>,
     sql: String,
+    /// What else it makes: every range has a type for several of it.
+    also: Option<Name>,
     /// Names in its definition.
     needs: Vec<Name>,
 }
@@ -351,16 +353,21 @@ fn mentioned(sql: &str) -> Vec<Name> {
             && tokens[i - 1].text == "."
             && let Some(schema) = tokens[i - 2].name()
         {
-            found.push(Name::new(schema, &name));
+            // Not one of the same name elsewhere.
+            found.push(Name::new(schema, name));
+        } else {
+            found.push(Name::public(name));
         }
-        found.push(Name::public(name));
     }
     found
 }
 
 /// The name in front of a definition, as in `app.total(integer)`.
 fn name_of(text: &str) -> Option<Name> {
-    let tokens = text::solid(text);
+    name_at(&text::solid(text))
+}
+
+fn name_at(tokens: &[text::Token]) -> Option<Name> {
     let first = tokens.first()?.name()?;
     Some(match tokens.get(1).map(|t| t.text) {
         Some(".") => Name::new(first, tokens.get(2)?.name()?),
@@ -372,7 +379,7 @@ fn name_of(text: &str) -> Option<Name> {
 fn ordered(nodes: Vec<Node>) -> Vec<String> {
     let mut by_name: HashMap<&Name, Vec<usize>> = HashMap::new();
     for (i, node) in nodes.iter().enumerate() {
-        if let Some(name) = &node.name {
+        for name in node.name.iter().chain(&node.also) {
             by_name.entry(name).or_default().push(i);
         }
     }
@@ -407,7 +414,16 @@ fn nodes(s: &Schema) -> Vec<Node> {
     let mut nodes = Vec::new();
     let mut add = |name: Option<Name>, sql: String| {
         let needs = mentioned(&sql);
-        nodes.push(Node { name, sql, needs });
+        let word = |t: &text::Token| t.text == "MULTIRANGE_TYPE_NAME";
+        let tokens = text::solid(&sql);
+        let also = tokens.iter().position(word).map(|at| at + 2);
+        let also = also.and_then(|at| name_at(tokens.get(at..)?));
+        nodes.push(Node {
+            name,
+            also,
+            sql,
+            needs,
+        });
     };
     for d in &s.domains {
         add(Some(d.name.clone()), domain(d));
@@ -678,6 +694,28 @@ mod tests {
         let sql = s.to_sql();
         let at = |text: &str| sql.find(text).unwrap();
         assert!(at("VIEW c") < at("VIEW b") && at("VIEW b") < at("VIEW a"));
+        // A type is not the table that is called like it elsewhere.
+        let mut t = Table::new(Name::public("spans"));
+        let ty = Type::named(Name::new("app", "spans"));
+        t.columns = vec![Column::new("a", ty)];
+        let range = Other {
+            kind: "type".into(),
+            name: "app.span".into(),
+            definition: "CREATE TYPE app.span AS RANGE (SUBTYPE = integer, MULTIRANGE_TYPE_NAME = app.spans)".into(),
+        };
+        let both = Other {
+            kind: "type".into(),
+            name: "app.both".into(),
+            definition: "CREATE TYPE app.both AS (a app.spans)".into(),
+        };
+        let with_types = Schema {
+            tables: vec![t],
+            other: vec![both, range],
+            ..Schema::default()
+        };
+        let sql = with_types.to_sql();
+        let at = |text: &str| sql.find(text).unwrap();
+        assert!(at("TYPE app.span") < at("TYPE app.both") && at("TYPE app.both") < at("TABLE"));
         // Even if it cannot work.
         s.views = vec![view("a", "b"), view("b", "a")];
         assert_eq!(s.to_sql().matches("CREATE VIEW").count(), 2);
