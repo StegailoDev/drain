@@ -15,7 +15,7 @@ If you have never done this: [your first migration](https://drain.stegailo.com/d
   with `down`. Old values come from the backup.
 * `drain rehearse` restores a backup into a test database, goes all steps there and back, and compares every table.
 * Nobody waits for one piece of it longer than `--max-wait`. In our tests with a limit of 2 seconds and 200,000 rows under constant load, the
-  longest transaction took 0.8 seconds. If a piece takes longer, it is undone and tried again.
+  longest transaction took just under a second. If a piece takes longer, it is undone and tried again.
 * After an interruption, the same command goes on where it was.
 * There is no table of drain in the database. Where it stands is seen from its schema.
 * Nothing is dropped unless the step says `drop`.
