@@ -22,7 +22,7 @@ file.
 The ZIP is the same each time but for a few numbers. `data.drn` begins 98 bytes after the beginning of the
 file plus the stored size of `schema.drn`, and ends 260 bytes before the end of the file. Its size is in the 8 bytes at 252 bytes
 before the end of the file, lowest byte first. So a reader that wants to know little of ZIP needs only the
-last 260 bytes to find it. The time of both entries is always 1980-01-01.
+last 260 bytes to find it. The deflated bytes of `schema.drn` begin at byte 40. The headers of `data.drn` always have the fields of ZIP64. The time of both entries is always 1980-01-01.
 
 Everything about the rows is in `data.drn`. Nothing in it needs the text of the schema.
 
@@ -33,14 +33,15 @@ All of this page uses these:
 * **u32, u64**: 4 or 8 bytes, the lowest first. PostgreSQL's own values have the highest first; where this
   page means that, it says so.
 * **var**: an unsigned number of up to 64 bits. Seven bits in each byte, the lowest first; the highest bit of a
-  byte is set if another one follows.
+  byte is set if another one follows. drain writes no more bytes than needed.
 * **zigzag**: a signed number of 64 bits as a var: 0, -1, 1, -2, 2 … are stored as 0, 1, 2, 3, 4 …
 * **string**: its length in bytes as a var, then the bytes. Names are UTF-8, whatever the database uses.
 * **list of X**: how many as a var, then each X.
 * **flag**: a byte, 0 for no and 1 for yes.
 * **sum**: the first 8 bytes of the SHA-256.
 
-Numbers are added and multiplied in 64 bits, and what does not fit is cut off.
+Numbers are added and multiplied in 64 bits, and what does not fit is cut off: what is left is taken as a signed number. The same holds if a
+number is put into fewer bytes: the lowest ones stay. Places in lists count from 0.
 
 ## data.drn
 
@@ -63,7 +64,7 @@ The footer:
 | 40–43 | `DRNE` |
 | 44–47 | the version again, u32 |
 
-If both sizes of the index are the same, it is not compressed. The same is true of every block.
+If both sizes of the index are the same, it is not compressed. Otherwise it is a single frame of zstd. The same is true of every block.
 
 A reader begins with the footer, reads the index, and then fetches the blocks that it wants. It should refuse
 a version that it does not know.
@@ -75,7 +76,7 @@ a version that it does not know.
 | string | the program that wrote it: `drain 0.3.0` |
 | string | the version of the PostgreSQL server: `18.1` |
 | string | the encoding of texts in the blocks, as PostgreSQL calls it: `UTF8` |
-| string | the fingerprint of the schema, the same as `drain diff` has |
+| string | the fingerprint of the schema, as `drain diff` shows it. It is there to compare archives with each other; a reader does not need it |
 | 8 bytes | sum of `schema.drn` as it is stored in the ZIP, that is, deflated |
 | list of types | see below |
 | list of tables | see below |
@@ -125,11 +126,13 @@ Each **block** is one column of one group:
 | 8 bytes | sum of the block as it is in the file |
 
 The blocks of a group lie behind each other. The first value of each column of a group belongs to the
-same row, and so on. The groups of a table are in the order of its rows.
+same row, and so on. A table can have no columns and yet rows: then its groups have a number of rows, but no blocks. The groups of a table are in the order of its rows.
 
 The blocks of all groups fill everything between the header and the index, without gaps and without
-overlapping. The third size is never above 32 MiB, unless the group has a single row, and then it is not above 1 GiB and
-1 MiB. The second is at most twice the third plus 1024. Check this before you take memory for them.
+overlapping, in any order. The third size is never above 32 MiB, unless the group has a single row, and then it is not above 1 GiB and
+1 MiB. The second is at most 2 × the third + 1024. Check this before you take memory for them, and do not believe the
+sizes of the index either, but unpack it piece by piece. Inside of a block, a few bytes can claim any number of values. As each value, also one in an array, takes
+at least 4 bytes of the third size, and no value can be larger than it, stop if there is more.
 
 ## Blocks
 
@@ -140,15 +143,15 @@ Compare the sum, and unpack the block with zstd if the two sizes differ. It is a
 |---|---|
 | 0 | all values are there |
 | 1 | all are missing (`NULL`). Nothing follows |
-| 2 | some are missing. [Bits](#bits) follow, one for each row: 1 if it is missing |
+| 2 | some can be missing. [Bits](#bits) follow, one for each row: 1 if it is missing |
 
 Then come the values that are there, in the form of their type. A column of no values at all has no bytes, not even
 the first one. That can happen inside of other values. At the end of the block, nothing may be left over.
 
 ## Values
 
-What comes out is always PostgreSQL's binary form of the value, the one of `COPY … (FORMAT binary)`, bit by
-bit. In it, the highest byte of a number comes first.
+What comes out is PostgreSQL's binary form of the value, the one of `COPY … (FORMAT binary)`, bit by
+bit, except for kind 9, which is text. In it, the highest byte of a number comes first.
 
 In this table, *n* is how many values there are, and *ints*, *fixed* and *strings* are the
 [streams](#streams) below. If *n* is 0, nothing follows, whatever the kind.
@@ -162,34 +165,38 @@ In this table, *n* is how many values there are, and *ints*, *fixed* and *string
 | 4 | bytes | | strings: the values |
 | 5 | numeric | | see below |
 | 6 | interval | | ints: months. Ints: days. Ints: microseconds. The value is the microseconds in 8 bytes, the days in 4, the months in 4 |
-| 7 | time with time zone | | ints: microseconds. Ints: the zone in seconds. The value is the first in 8 bytes, the second in 4 |
+| 7 | time with time zone | | ints: microseconds. Ints: the zone in seconds. The value is the first in 8 bytes, the second in 4. As in PostgreSQL, zones east of Greenwich are below zero |
 | 8 | enum | | strings: the words |
 | 9 | as text | | strings: PostgreSQL's text form of the values |
 | 10 | array | a var: the type of the elements | see below |
 | 11 | domain | a var: the type under it | as that type |
 | 12 | range | a var: the type of the bounds | see below |
-| 13 | multirange | a var: the type of the ranges, which is of kind 12 | ints: how many ranges each value has. Then all the ranges, as kind 12 |
+| 13 | multirange | a var: the type of the ranges, which is of kind 12 | ints: how many ranges each value has. Then all the ranges, as the values of kind 12, without the first byte of a column |
 | 14 | composite | a list of fields: the name as a string, and the type as a var | a column for each field, each of *n* values |
 
 Dates, times, `money` and `oid` are whole numbers, as PostgreSQL has them: a `timestamp` is the microseconds since
-2000-01-01. An `oid` above 2,147,483,647 is the negative number with the same 4 bytes.
+2000-01-01. Those that have no sign in PostgreSQL, such as `oid`, `xid8` and `pg_lsn`, are
+the signed number with the same bytes.
 
-Kind 9 is the only one that does not end in the binary form. It is used where the binary form means nothing in
-another database, as with `regclass`, or where drain does not know it, as with types of extensions. Such a
+Kind 9 is the only one that does not end in the binary form. drain uses it where the binary form means nothing in
+another database, as with `regclass`, or where it does not know that form, as with many types of extensions. The index says it for each type. Such a
 type appears in the list of types with this kind, and the value is what the output function of the type writes, as in `COPY` as text but without its escapes, with these settings: `extra_float_digits = 3`,
-`datestyle = 'ISO, YMD'`, `intervalstyle = 'postgres'`, `timezone = 'UTC'`, `lc_monetary = 'C'`, `bytea_output = 'hex'`. An array
-or composite of such a type is itself as text.
+`datestyle = 'ISO, YMD'`, `intervalstyle = 'postgres'`, `timezone = 'UTC'`, `lc_monetary = 'C'`, `bytea_output = 'hex'`. An array,
+domain, range or composite of such a type is of kind 9 itself. In the third size of a block, these texts count like other values. To load such a column, use
+`COPY` as text, or convert the text in SQL.
 
 **Numeric** begins with a byte. If it is 0, strings follow: the values in the binary form. If it is 1, two
 streams of ints follow: the scales, 0 to 1000, and the numbers. The value is number / 10^scale, shown with so many digits
 behind the point. In the binary form, it has four numbers of 2 bytes: how many groups of four digits there are, the
 weight of the first group, the sign (`0x4000` if it is below zero, or else 0), and the scale; then the groups, 2 bytes each. Groups are
-counted from the point, and those that are 0 at either end are left out. Zero has no groups and the weight 0.
+counted from the point, and those that are 0 at either end are left out. Zero has no groups and the weight 0. The weight is signed: that of 0.0001 is -1. `NaN` and the infinities are never in
+the second form.
 
 **Array** has four streams of ints, and a column:
 
 1. how many dimensions each array has, 0 to 6
-2. the flags of each array: 1 if an element is missing, or else 0
+2. the flags of each array: 1 if PostgreSQL keeps a list of missing elements for it, or else 0. That can be so without
+   any being missing
 3. the sizes of all dimensions of all arrays, one behind the other
 4. their lower bounds, in the same order
 5. a column of all elements of all arrays. An array has as many as its sizes multiplied, or none
@@ -202,12 +209,13 @@ A **field** is the length in 4 bytes and then the value, or the length -1 if it 
 
 **Range** has ints, the flags of each range, and two columns: the lower bounds of the ranges that have
 one, and the upper bounds of those that have one. A range has no lower bound if one of the bits `0x29` is set in its
-flags, and no upper bound if one of `0x51` is. The binary form is the flags in one byte, then the bounds that are there as fields.
+flags, and no upper bound if one of `0x51` is. The bits are those of PostgreSQL: `01` empty, `02` and `04` the lower and the upper bound belong to it, `08` and `10` it has
+no lower or upper bound. The binary form is the flags in one byte, then the bounds that are there as fields.
 
 A **multirange** is, in binary form, the number of ranges in 4 bytes, then each range as a field. A **composite**
 is the number of its fields in 4 bytes, then for each one the OID of its type in 4 bytes, and the field.
 
-The OIDs in arrays and composites are those of the type in the index. They belong to the old database. To load the binary form into
+The OIDs in arrays and composites are those of the type in the index, also if that is a domain. They belong to the old database. To load the binary form into
 another one, put the OIDs there in their place.
 
 ## Streams
@@ -227,8 +235,8 @@ Each begins with a byte for its form. A stream of no values has no bytes, not ev
 | 4 | `count` as var, then ints of `count`: the different numbers; then ints of *n*: the place of each in them, from 0 |
 | 5 | `low` as zigzag, `step` as var, a byte `bits`: 1, 2 or 4. Then *n* numbers of so many bits, the first one in the lowest bits of the first byte. Bits that are left over in the last byte are 0. Each stands for `low + step × number` |
 
-The forms 3 and 4 have other ints in them, which begin with their own form. They are at most four
-deep inside of each other.
+The forms 3 and 4 have other ints in them, which begin with their own form. There are at most four
+more inside of the outermost one.
 
 ### Fixed
 
@@ -243,7 +251,7 @@ deep inside of each other.
 
 ### Strings
 
-*n* strings of any length:
+*n* strings of any length. There is no form 1:
 
 | form | |
 |---|---|
@@ -259,7 +267,7 @@ byte is 0.
 
 They are a table of the kind 2 with the name `pg_catalog.pg_largeobject` and three columns: `object`, the OID; `piece`, its number,
 from 0; and `data`, up to 256 KiB (262,144 bytes) of it. All pieces but the last one of an object are full. An empty object has one
-empty piece.
+empty piece. The pieces of an object follow each other in order.
 
 ## What may change
 
