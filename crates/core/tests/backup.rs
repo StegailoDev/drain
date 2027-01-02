@@ -189,6 +189,31 @@ fn incremental_stores_what_is_new() {
     assert!(verify(&place, "").unwrap().contents);
 }
 
+/// Each has to fill the same cache first.
+#[test]
+fn many_read_a_new_place() {
+    let t = Test::new("many");
+    let db = t.database("a.db", 10, 0);
+    for name in ["a", "b", "c"] {
+        backup(&db, &t.path("first"), &format!("name {name}"));
+    }
+    for round in 0..5 {
+        let place = t.path(&format!("place-{round}"));
+        fs::rename(t.path(&format!("place-{}", round - 1)), &place)
+            .or_else(|_| fs::rename(t.path("first"), &place))
+            .unwrap();
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    verify(&format!("{place}#a"), "").unwrap();
+                });
+            }
+        });
+    }
+}
+
 #[test]
 fn incremental_without_cache() {
     let t = Test::new("cache");

@@ -13,7 +13,9 @@ use crate::error::{Context, Result, bail, err};
 use crate::place::{Listing, Place};
 use crate::sys;
 use serde_json::{Value, json};
+use std::fs::{File, TryLockError};
 use std::path::Path;
+use std::time::Duration;
 
 pub const RUNS: &str = "runs";
 pub const PACKS: &str = "packs";
@@ -282,6 +284,7 @@ impl Catalog {
         let labels: Vec<_> = files.keys().filter_map(|path| described(path)).collect();
         if !labels.is_empty() {
             let dir = cache.join(RUNS);
+            let _turn = turn(cache, ctx)?;
             place.mirror(RUNS, "*.idx*", &dir)?;
             for label in labels {
                 let read = std::fs::read_to_string(dir.join(format!("{label}.json")));
@@ -328,6 +331,25 @@ impl Catalog {
                 let e = err!(NotFound, "there is no backup {wanted} at {place}");
                 Err(e.with_hint(format!("drain list {place}")))
             }
+        }
+    }
+}
+
+/// Waits until no other drain brings the cache of this place up to date. Each would remove
+/// what the other has not finished.
+fn turn(cache: &Path, ctx: &crate::event::Ctx) -> Result<File> {
+    let path = cache.join("turn");
+    let open = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path);
+    let file = open.context(path.display())?;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) => ctx.pause(Duration::from_millis(20))?,
+            Err(TryLockError::Error(e)) => return Err(e).context(path.display()),
         }
     }
 }

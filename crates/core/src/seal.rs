@@ -32,6 +32,11 @@ mod imp {
     type Recipient = Box<dyn age::Recipient + Send + Sync>;
     type Identity = Arc<dyn age::Identity + Send + Sync>;
 
+    /// How much work the password of a file may take, as a power of two. It is the limit of
+    /// the program `age` too. The library would measure for a moment how fast this computer
+    /// is, and refuse good files where it is slow or has much to do.
+    const MOST_WORK: u8 = 22;
+
     /// Makes a pair of keys that quantum computers cannot break either (ML-KEM-768
     /// together with X25519).
     pub fn keygen() -> KeyPair {
@@ -184,7 +189,9 @@ mod imp {
             }
             if let Some(password) = &settings.password {
                 let password = password.expose().to_string().into();
-                identities.push(Arc::new(age::scrypt::Identity::new(password)));
+                let mut identity = age::scrypt::Identity::new(password);
+                identity.set_max_work_factor(MOST_WORK);
+                identities.push(Arc::new(identity));
             }
             Ok(Self { identities })
         }
@@ -233,6 +240,10 @@ mod imp {
                         }
                     )
                 }
+                ExcessiveWork { required, .. } => err!(
+                    Incompatible,
+                    "the password of this file takes 2^{required} steps, and drain does at most 2^{MOST_WORK}"
+                ),
                 e => damaged(e),
             })
         }
