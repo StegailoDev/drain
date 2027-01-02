@@ -5,7 +5,7 @@
 drain knows the schema of a PostgreSQL database, changes it while programs use it, and brings it back. Backups have a new
 format, next to the existing ones, which stay as they are.
 
-If you have never done this: [your first migration](docs/first-migration.md) goes through one example, step by step.
+If you have never done this: [your first migration](https://drain.stegailo.com/docs/first-migration/) goes through one example, step by step.
 
 **Migrations**
 
