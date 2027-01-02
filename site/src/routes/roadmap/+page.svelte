@@ -39,12 +39,12 @@
 		['A step fails or takes too long', 'PostgreSQL undoes it. The old column was never touched, and your program goes on.', 'Nothing'],
 		[
 			'The new release is wrong',
-			'The old release still works, as both columns are in step. drain rollback removes the new one.',
-			'Nothing that the old column can hold. The rest is put into an archive first'
+			'The old column is still there, and with down in step with the new one. drain rollback removes the new one.',
+			'With down: nothing that the old column can hold. Without: what was written to the new column since. An archive keeps the rest'
 		],
 		[
 			'You have finished already',
-			'The old column is made again. down fills it from the rows as they are now, and dropped values come from the archive, by primary key.',
+			'The old column is made again. down fills it from the rows as they are now. Without down, and for dropped columns, the values come from the archive, by primary key.',
 			'The same'
 		],
 		['Nothing else helps', 'The archive is restored as a whole.', 'What was written since the backup']
@@ -168,14 +168,15 @@
 				<h3>Say what becomes of the values</h3>
 				<p>
 					Nobody can guess how an address becomes a list, drain neither. So you write it below the column:
-					<code>up</code> for the way there, <code>down</code> for the way back. Without both, there is no plan.
+					<code>up</code> for the way there and, if you like, <code>down</code> for the way back. Without <code>up</code>,
+					there is no plan. Without <code>down</code>, drain tells you what a rollback could not keep.
 				</p>
 				{@html data.code.change}
 			</article>
 			<article>
 				<h3>Read the plan</h3>
 				<p>
-					<code>drain plan</code> moves both lines into a file of their own, so the schema stays clean. It adds what
+					<code>drain plan</code> moves these lines into a file of their own, so the schema stays clean. It adds what
 					you may have missed. What would be dropped is a comment until somebody allows it.
 				</p>
 				{@html data.code.plan}
@@ -183,7 +184,7 @@
 			<article>
 				<h3>Try it, run it, finish it</h3>
 				<p>
-					In CI, <code>rehearse</code> restores the newest archive, takes every row there and back, and compares. If
+					In CI, <code>rehearse</code> restores the newest archive, migrates every row, goes back, and compares. If
 					production data must not be there, it uses only the schema. Then the same plan runs for real.
 				</p>
 				{@html data.code.ci}
@@ -310,7 +311,8 @@ down: email = user_emails[0]</code></pre>
 
 	<section aria-labelledby="back">
 		<h2 id="back">Four ways back, and their price</h2>
-		<p class="lead"><code>down</code> works on the rows as they are now, not as they were. So what users have written since stays.</p>
+		<p class="lead">Each of them works without <code>down</code>. With it, values come from the rows as they are now, not as they were,
+			so what users have written since stays.</p>
 		<div class="table">
 			<table>
 				<thead><tr><th>What has happened</th><th>What drain will do</th><th>What you lose</th></tr></thead>
@@ -343,7 +345,7 @@ down: email = user_emails[0]</code></pre>
 			<li><b>Follow.</b> What has changed since that moment goes the same way.</li>
 			<li><b>Compare.</b> Rows are counted and their checksums compared on both sides.</li>
 			<li><b>Switch.</b> Writes wait, five seconds at most, until the last changes are there. Then the databases change names.</li>
-			<li><b>Keep the way back.</b> New rows go through <code>down</code> into the old database until <code>drain finish</code>.</li>
+			<li><b>Keep the way back.</b> With <code>down</code>, new rows go into the old database until <code>drain finish</code>.</li>
 		</ol>
 	</section>
 

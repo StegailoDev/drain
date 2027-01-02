@@ -29,16 +29,17 @@ export const VERSIONS = [
 	{
 		version: '0.4',
 		title: 'Migrations without a stop, there and back',
-		text: 'drain makes a backup, puts the new form of the data next to the old one, and keeps both in step while your program runs. Every change says how values go there and how they come back.',
+		text: 'drain makes a backup, puts the new form of the data next to the old one, and keeps both in step while your program runs. Every change says how values get their new form, and, if you like, how they get the old one back.',
 		commands: ['drain plan', 'drain rehearse', 'drain migrate', 'drain rollback', 'drain finish'],
 		points: [
 			'no lock is held longer than five seconds, or as long as you allow; otherwise that step is undone and tried again later',
-			'up and down for every change, as one line, as SQL, or both found by drain when they are obvious',
+			'up for the way there, as one line or as SQL; drain finds it itself when it is obvious',
+			'down for the way back is optional: with it, a rollback also keeps what was written since',
 			'the old and the new release of your program work at the same time',
 			'columns and tables are only dropped if a person has allowed each one in the plan',
 			'no tables of drain in your database'
 		],
-		done: 'Under constant load, no write waits longer than the limit, and every row survives the way there and back.'
+		done: 'Under constant load, no write waits longer than the limit, and with down, every row survives the way there and back.'
 	},
 	{
 		version: '0.5',

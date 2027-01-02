@@ -13,14 +13,14 @@
 				['Backup', 24, 'drain stores an archive with schema and data. The program works meanwhile.'],
 				['', 1.2, 'The new column and a trigger are added. If that takes longer than five seconds, it is undone and tried again later.', true],
 				['Fill old rows', 25, 'Old rows get their new values with up, a few at a time. The program works meanwhile.'],
-				['Old and new in step', 37, 'What is written to one column is written to the other, with up and down. Old and new releases of the program work at the same time.'],
+				['Old and new in step', 37, 'What is written to one column is written to the other, with up and down. Old and new releases of the program work at the same time. Without down, only the new column follows.'],
 				['', 1.2, 'You say finish: the trigger and the old column go. Its values are in the archive.', true],
-				['', 11.6, 'Also now, rollback brings the old form back, with down and the archive. New rows stay.']
+				['', 11.6, 'Also now, rollback brings the old form back, with down and the archive. New rows stay. Without down, the old values come back as they were.']
 			],
 			back: [25.2, 100],
 			wait: '5 seconds at most, and you can allow less',
 			needs: 'Room for an archive and the new column',
-			after: 'down brings all rows back, new ones too'
+			after: 'With down, all rows, new ones too; without it, the old values as they were'
 		},
 		{
 			name: 'drain, as a clone',
@@ -31,12 +31,12 @@
 				['Copy in the new form', 42, 'Every row goes through up into a second database that has the new schema already. The program works meanwhile.'],
 				['Follow, compare', 20, 'Changes of the old database go the same way. Then drain compares both.'],
 				['', 1.2, 'Writes wait for the last changes. If these do not arrive within five seconds, the program goes on with the old database, and drain tries again later.', true],
-				['The old one follows', 36.8, 'New rows go through down into the old database, so you can switch back at any time.']
+				['The old one follows', 36.8, 'New rows go through down into the old database, so you can switch back at any time. This needs down for every change that has an up.']
 			],
 			back: [63.2, 100],
 			wait: '5 seconds at most; connections are opened anew',
 			needs: 'Room for a second database; logical replication',
-			after: 'Switch back; new rows are there already'
+			after: 'Switch back; with down, new rows are there already'
 		},
 		{
 			name: 'Just run the SQL',
@@ -179,8 +179,8 @@
 			happens there.{/if}
 	</p>
 	<figcaption>
-		Time goes from left to right. The bars show the order of things, not measured times. Before the
-		first change, or before a switch, every way can simply be given up.
+		Time goes from left to right. The bars show the order of things, not measured times. For drain, the
+		green line is that of a change with <code>down</code>. Before the first change, or before a switch, every way can simply be given up.
 	</figcaption>
 </figure>
 

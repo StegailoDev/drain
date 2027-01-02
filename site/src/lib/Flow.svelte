@@ -41,6 +41,10 @@
 		<li><b>Your release.</b> Bring out the new version of your program when you like. The old one works, too.</li>
 		<li><b>Finish, or go back.</b> The old column goes when you say so. Until then, nothing has been taken away.</li>
 	</ol>
+	<p class="note">
+		This is a change with <code>down</code>, which is optional. Without it, the new release does not write the old
+		column, and a rollback gives it back as it was.
+	</p>
 </figure>
 
 <style>
@@ -113,6 +117,13 @@
 		margin: 30px 0 0;
 		padding: 0;
 		list-style: none;
+		color: var(--soft);
+		font-size: 15px;
+	}
+	.note {
+		margin-top: 22px;
+		padding-top: 16px;
+		border-top: 1px solid var(--line);
 		color: var(--soft);
 		font-size: 15px;
 	}
