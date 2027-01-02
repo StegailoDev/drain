@@ -100,8 +100,12 @@ const FAQ = [
 		'Yes. Only up is required, such as user_emails = [email]. Without more, a rollback gives every old row the value it had, and rows that came since get an empty one, or the default of the column. If you also write down, such as email = user_emails[0], they get their value from the new column, and nothing that was written since is lost. What the old column has no room for, such as a second address, is stored in an archive before drain goes back.'
 	],
 	[
-		'How long does my program have to wait?',
-		'Five seconds at most, each time drain needs a lock, and you can allow less. It is a limit and not a hope: if PostgreSQL does not give the lock in time, or the step takes longer, it is undone, your program goes on, and drain tries again. Backup, filling and comparing need no stop at all.'
+		'How long does a migration take?',
+		'As long as the data needs. To copy 5 TB at 200 MB per second takes 7 hours, and indexes come on top. Your program works meanwhile.'
+	],
+	[
+		'And how long does my program have to wait?',
+		'Only while drain adds or drops a column, or switches to a clone. These steps do not grow with the data. The goal is under five seconds for each, and you set the limit: if a step takes longer, it is undone, your program goes on, and drain tries again. We will publish measured times with the version.'
 	],
 	[
 		'What if a change needs more than one line?',

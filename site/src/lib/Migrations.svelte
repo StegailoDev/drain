@@ -8,17 +8,17 @@
 			name: 'drain',
 			note: 'planned for 0.4',
 			ours: true,
-			pause: '5 seconds at most',
+			pause: 'goal: under 5 seconds',
 			parts: [
 				['Backup', 24, 'drain stores an archive with schema and data. The program works meanwhile.'],
-				['', 1.2, 'The new column and a trigger are added. If that takes longer than five seconds, it is undone and tried again later.', true],
+				['', 1.2, 'The new column and a trigger are added. Writes wait for that. If it takes longer than allowed, it is undone and tried again later.', true],
 				['Fill old rows', 25, 'Old rows get their new values with up, a few at a time. The program works meanwhile.'],
 				['Old and new in step', 37, 'What is written to one column is written to the other, with up and down. Old and new releases of the program work at the same time. Without down, only the new column follows.'],
 				['', 1.2, 'You say finish: the trigger and the old column go. Its values are in the archive.', true],
 				['', 11.6, 'Also now, rollback brings the old form back, with down and the archive. New rows stay. Without down, the old values come back as they were.']
 			],
 			back: [25.2, 100],
-			wait: '5 seconds at most, and you can allow less',
+			wait: 'Goal: under 5 seconds each time, at any size',
 			needs: 'Room for an archive and the new column',
 			after: 'With down, all rows, new ones too; without it, the old values as they were'
 		},
@@ -26,21 +26,21 @@
 			name: 'drain, as a clone',
 			note: 'planned for 0.5',
 			ours: true,
-			pause: '5 seconds at most',
+			pause: 'goal: under 5 seconds',
 			parts: [
 				['Copy in the new form', 42, 'Every row goes through up into a second database that has the new schema already. The program works meanwhile.'],
 				['Follow, compare', 20, 'Changes of the old database go the same way. Then drain compares both.'],
-				['', 1.2, 'Writes wait for the last changes. If these do not arrive within five seconds, the program goes on with the old database, and drain tries again later.', true],
+				['', 1.2, 'Writes wait for the last changes. If these take longer than allowed, the program goes on with the old database, and drain tries again later.', true],
 				['The old one follows', 36.8, 'New rows go through down into the old database, so you can switch back at any time. This needs down for every change that has an up.']
 			],
 			back: [63.2, 100],
-			wait: '5 seconds at most; connections are opened anew',
+			wait: 'Goal: under 5 seconds, at any size; connections are opened anew',
 			needs: 'Room for a second database; logical replication',
 			after: 'Switch back; with down, new rows are there already'
 		},
 		{
 			name: 'Just run the SQL',
-			pause: 'as long as the change',
+			pause: 'grows with the data',
 			note: 'no backup',
 			parts: [
 				['', 30, 'The program works as usual. Nobody has made a backup.'],
@@ -53,7 +53,7 @@
 		},
 		{
 			name: 'Stop, dump, migrate',
-			pause: 'backup and change',
+			pause: 'grows, with the dump',
 			note: 'backup, downtime',
 			parts: [
 				['', 12, 'The program works as usual.'],
@@ -69,7 +69,7 @@
 		},
 		{
 			name: 'Snapshot, then migrate',
-			pause: 'as long as the change',
+			pause: 'grows with the data',
 			note: 'backup of the disk',
 			parts: [
 				['', 14, 'The program works as usual.'],
@@ -146,6 +146,7 @@
 		<li><i class="stop"></i>Writes wait, or all is stopped</li>
 		<li><i class="back"></i>You can go back and keep new rows</li>
 	</ul>
+	<p class="head" aria-hidden="true">Writes wait</p>
 	<div class="chart">
 		{#each WAYS as way, w (way.name)}
 			<div class={['way', { ours: way.ours, first: !way.ours && WAYS[w - 1].ours }]}>
@@ -170,7 +171,7 @@
 						{/if}
 					</div>
 				</div>
-				<p class="wait"><span>The pause: </span>{way.pause}</p>
+				<p class="wait"><span>Writes wait: </span>{way.pause}</p>
 			</div>
 		{/each}
 	</div>
@@ -179,7 +180,8 @@
 			happens there.{/if}
 	</p>
 	<figcaption>
-		Time goes from left to right. The bars show the order of things, not measured times. For drain, the
+		Time goes from left to right. The bars show the order of things, not measured times:
+		with every way, the whole takes longer the more data there is. For drain, the
 		green line is that of a change with <code>down</code>. Before the first change, or before a switch, every way can simply be given up.
 	</figcaption>
 </figure>
@@ -240,6 +242,12 @@
 	.legend .back {
 		height: 4px;
 		background: var(--accent);
+	}
+	.head {
+		width: 150px;
+		margin-left: auto;
+		color: var(--soft);
+		font-size: 14px;
 	}
 	.way {
 		display: grid;
@@ -349,6 +357,9 @@
 		font-weight: 400;
 	}
 	@media (max-width: 760px) {
+		.head {
+			display: none;
+		}
 		.way {
 			grid-template-columns: minmax(0, 1fr);
 			padding-block: 11px;

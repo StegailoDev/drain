@@ -103,8 +103,8 @@
 	<section aria-labelledby="flow">
 		<h2 id="flow">Backup, migrate, go on working</h2>
 		<p class="lead">
-			One column becomes another, in a table of any size. Your program waits twice for a moment, and never longer than
-			five seconds.
+			One column becomes another. In a large table that takes hours, but your program works meanwhile. Only twice do
+			writes wait, for steps that take no longer with more data.
 		</p>
 		<div class="figure"><Flow /></div>
 	</section>
@@ -337,6 +337,7 @@ down: email = user_emails[0]</code></pre>
 				some clouds do not give. <code>drain check</code> will tell before anything begins. While drain copies, the
 				server keeps its log for it, so drain watches the disk and gives up before it is full.
 			</p>
+			<p>This takes its time: 5 TB at 200 MB per second are 7 hours for the copy alone.</p>
 			<p>There is still no daemon. The command runs until the clone has caught up, and can be started again.</p>
 		</div>
 		<ol class="clone">
@@ -344,7 +345,7 @@ down: email = user_emails[0]</code></pre>
 			<li><b>Copy.</b> Rows go through <code>up</code>. Indexes and foreign keys come afterwards.</li>
 			<li><b>Follow.</b> What has changed since that moment goes the same way.</li>
 			<li><b>Compare.</b> Rows are counted and their checksums compared on both sides.</li>
-			<li><b>Switch.</b> Writes wait, five seconds at most, until the last changes are there. Then the databases change names.</li>
+			<li><b>Switch.</b> Writes wait until the last changes are there. The goal is under five seconds. Then the databases change names.</li>
 			<li><b>Keep the way back.</b> With <code>down</code>, new rows go into the old database until <code>drain finish</code>.</li>
 		</ol>
 	</section>

@@ -22,7 +22,8 @@
 </script>
 
 <figure>
-	<p class="pause" aria-hidden="true"><span style:left="24.6%">5 seconds at most</span><span style:left="87.8%">and here</span></p>
+	<p class="all"><span>The whole migration: minutes for a small table, hours or days for terabytes</span></p>
+	<p class="pause" aria-hidden="true"><span style:left="24.6%">writes wait briefly</span><span style:left="87.8%">and again</span></p>
 	{#each LANES as [name, parts, kind] (name)}
 		<div class="lane">
 			<p>{name}</p>
@@ -55,9 +56,31 @@
 		border-radius: 14px;
 		background: var(--raised);
 	}
+	.all,
 	.pause,
 	.lane {
 		margin-left: 130px;
+	}
+	.all {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		margin-bottom: 14px;
+		font-size: 15px;
+		text-align: center;
+	}
+	/* A line from the first to the last moment. */
+	.all::before,
+	.all::after {
+		content: '';
+		flex: 1;
+		height: 9px;
+		border: solid var(--soft);
+		border-width: 0 0 1px 1px;
+		transform: translateY(-4px);
+	}
+	.all::after {
+		border-width: 0 1px 1px 0;
 	}
 	.pause {
 		position: relative;
@@ -138,6 +161,7 @@
 		}
 	}
 	@media (max-width: 760px) {
+		.all,
 		.pause,
 		.lane {
 			margin-left: 0;
