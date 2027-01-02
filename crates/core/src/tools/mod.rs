@@ -12,7 +12,7 @@ mod sources;
 
 mod run;
 
-pub use run::Cmd;
+pub use run::{Cmd, Talk};
 
 use crate::error::{Result, bail, err};
 use crate::event::Ctx;

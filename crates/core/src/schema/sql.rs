@@ -5,7 +5,7 @@ use super::text::{self, Kind, literal, quote};
 use std::collections::HashMap;
 use std::fmt::Write;
 
-fn full(name: &Name) -> String {
+pub(crate) fn full(name: &Name) -> String {
     match name.is_public() {
         true => quote(&name.name),
         false => format!("{}.{}", quote(&name.schema), quote(&name.name)),
@@ -184,12 +184,18 @@ fn check(c: &Check) -> String {
     out
 }
 
-fn create_table(t: &Table) -> String {
+fn keys(t: &Table) -> impl Iterator<Item = (&Key, &'static str)> {
+    let first = t.primary_key.iter().map(|k| (k, "PRIMARY KEY"));
+    first.chain(t.uniques.iter().map(|k| (k, "UNIQUE")))
+}
+
+fn create_table(t: &Table, with_keys: bool) -> String {
     let unlogged = if t.unlogged { "UNLOGGED " } else { "" };
     let mut out = format!("CREATE {unlogged}TABLE {}", full(&t.name));
     let mut lines: Vec<String> = t.columns.iter().map(|c| column(&t.name, c)).collect();
-    lines.extend(t.primary_key.iter().map(|k| key("PRIMARY KEY", k)));
-    lines.extend(t.uniques.iter().map(|k| key("UNIQUE", k)));
+    if with_keys {
+        lines.extend(keys(t).map(|(k, kind)| key(kind, k)));
+    }
     // Those that are not valid come later, as new tables have no rows.
     lines.extend(t.checks.iter().filter(|c| !c.not_valid).map(check));
     let inside = format!("(\n    {}\n)", lines.join(",\n    "));
@@ -318,7 +324,7 @@ fn view(v: &View) -> String {
 }
 
 /// Kinds of [`Other`] that others may need, so they are not left for the end.
-const EARLY: &[&str] = &[
+pub(crate) const EARLY: &[&str] = &[
     "aggregate",
     "cast",
     "collation",
@@ -339,10 +345,18 @@ struct Node {
     also: Option<Name>,
     /// Names in its definition.
     needs: Vec<Name>,
+    is: Is,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Is {
+    Table,
+    View,
+    Else,
 }
 
 /// All names that a definition may mean.
-fn mentioned(sql: &str) -> Vec<Name> {
+pub(crate) fn mentioned(sql: &str) -> Vec<Name> {
     let tokens = text::solid(sql);
     let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
@@ -363,7 +377,7 @@ fn mentioned(sql: &str) -> Vec<Name> {
 }
 
 /// The name in front of a definition, as in `app.total(integer)`.
-fn name_of(text: &str) -> Option<Name> {
+pub(crate) fn name_of(text: &str) -> Option<Name> {
     name_at(&text::solid(text))
 }
 
@@ -375,14 +389,25 @@ fn name_at(tokens: &[text::Token]) -> Option<Name> {
     })
 }
 
-/// Each after all that it needs, and otherwise in the order they have.
-fn ordered(nodes: Vec<Node>) -> Vec<String> {
+fn by_name(nodes: &[Node]) -> HashMap<&Name, Vec<usize>> {
     let mut by_name: HashMap<&Name, Vec<usize>> = HashMap::new();
     for (i, node) in nodes.iter().enumerate() {
         for name in node.name.iter().chain(&node.also) {
             by_name.entry(name).or_default().push(i);
         }
     }
+    by_name
+}
+
+/// Each after all that it needs, and otherwise in the order they have.
+fn ordered(nodes: Vec<Node>) -> Vec<String> {
+    let order = order(&nodes);
+    let mut sql: Vec<Option<String>> = nodes.into_iter().map(|n| Some(n.sql)).collect();
+    order.into_iter().filter_map(|i| sql[i].take()).collect()
+}
+
+fn order(nodes: &[Node]) -> Vec<usize> {
+    let by_name = by_name(nodes);
     let mut seen = vec![false; nodes.len()];
     let mut order = Vec::new();
     for start in 0..nodes.len() {
@@ -406,13 +431,75 @@ fn ordered(nodes: Vec<Node>) -> Vec<String> {
             }
         }
     }
-    let mut sql: Vec<Option<String>> = nodes.into_iter().map(|n| Some(n.sql)).collect();
-    order.into_iter().filter_map(|i| sql[i].take()).collect()
+    order
 }
 
-fn nodes(s: &Schema) -> Vec<Node> {
+/// Whether each can wait until the tables have rows and keys: views, and what needs them.
+/// A view may only be possible with a key, and a materialized one is filled at once. But a
+/// table may need a view for its type, or for a function that it calls.
+fn can_wait(s: &Schema, nodes: &[Node]) -> Vec<bool> {
+    let by_name = by_name(nodes);
+    let of_type = |table: &Name, view: &Name| {
+        let columns = s.table(table).map_or(&[][..], |t| &t.columns);
+        let names = |ty: &Type| matches!(ty.element(), Type::Named { name, .. } if name == view);
+        columns.iter().any(|c| names(&c.ty))
+    };
+    let called = |node: &Node, name: &Name| {
+        let tokens = text::solid(&node.sql);
+        let mut pairs = tokens.windows(2);
+        pairs.any(|t| t[1].text == "(" && t[0].name().as_ref() == Some(&name.name))
+    };
+    let needs = |i: usize| {
+        let node = &nodes[i];
+        let others = node
+            .needs
+            .iter()
+            .flat_map(|n| by_name.get(n).into_iter().flatten());
+        let others = others.copied().filter(move |o| *o != i);
+        others.filter(
+            move |o| match (node.is, nodes[*o].is, &node.name, &nodes[*o].name) {
+                (Is::Table, Is::View, Some(table), Some(view)) => of_type(table, view),
+                (Is::Table, Is::Else, _, Some(other))
+                    if s.functions.iter().any(|f| f.name == *other) =>
+                {
+                    called(node, other)
+                }
+                _ => true,
+            },
+        )
+    };
+    // Everything that `start` needs, and they themselves.
+    let reach = |start: Vec<usize>| {
+        let mut reached = vec![false; nodes.len()];
+        let mut next = start;
+        while let Some(i) = next.pop() {
+            if !std::mem::replace(&mut reached[i], true) {
+                next.extend(needs(i));
+            }
+        }
+        reached
+    };
+    let all = |is: Is| (0..nodes.len()).filter(move |i| nodes[*i].is == is);
+    let early = reach(all(Is::Table).collect());
+    let mut wait: Vec<bool> = nodes.iter().map(|n| n.is == Is::View).collect();
+    loop {
+        let more: Vec<usize> = (0..nodes.len())
+            .filter(|i| !wait[*i] && needs(*i).any(|o| wait[o]))
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        more.into_iter().for_each(|i| wait[i] = true);
+    }
+    wait.iter()
+        .zip(early)
+        .map(|(wait, early)| *wait && !early)
+        .collect()
+}
+
+fn nodes(s: &Schema, with_keys: bool) -> Vec<Node> {
     let mut nodes = Vec::new();
-    let mut add = |name: Option<Name>, sql: String| {
+    let mut add_as = |name: Option<Name>, sql: String, is: Is| {
         let needs = mentioned(&sql);
         let word = |t: &text::Token| t.text == "MULTIRANGE_TYPE_NAME";
         let tokens = text::solid(&sql);
@@ -423,8 +510,10 @@ fn nodes(s: &Schema) -> Vec<Node> {
             also,
             sql,
             needs,
+            is,
         });
     };
+    let mut add = |name, sql| add_as(name, sql, Is::Else);
     for d in &s.domains {
         add(Some(d.name.clone()), domain(d));
     }
@@ -435,10 +524,10 @@ fn nodes(s: &Schema) -> Vec<Node> {
         add(Some(f.name.clone()), f.definition.clone());
     }
     for t in &s.tables {
-        add(Some(t.name.clone()), create_table(t));
+        add_as(Some(t.name.clone()), create_table(t, with_keys), Is::Table);
     }
     for v in &s.views {
-        add(Some(v.name.clone()), view(v));
+        add_as(Some(v.name.clone()), view(v), Is::View);
     }
     nodes
 }
@@ -514,135 +603,283 @@ fn comments(s: &Schema, out: &mut Vec<String>) {
     }
 }
 
+/// What has to be done before anything else, and sequences that get their owners later.
+fn beginning(s: &Schema) -> (Vec<String>, Vec<String>) {
+    let mut out = vec![
+        "SET client_min_messages = warning".to_string(),
+        "SET check_function_bodies = off".into(),
+        "SET search_path = public".into(),
+    ];
+    for x in s.schemas.iter().filter(|x| x.name != "public") {
+        out.push(format!("CREATE SCHEMA {}", quote(&x.name)));
+    }
+    for e in &s.extensions {
+        let (name, schema) = (quote(&e.name), quote(&e.schema));
+        out.push(format!(
+            "CREATE EXTENSION IF NOT EXISTS {name} WITH SCHEMA {schema}"
+        ));
+    }
+    for e in &s.enums {
+        let values: Vec<_> = e.values.iter().map(|v| literal(v)).collect();
+        out.push(format!(
+            "CREATE TYPE {} AS ENUM ({})",
+            full(&e.name),
+            values.join(", ")
+        ));
+    }
+    let create = |name: &Name, ty: &Type, options: &SequenceOptions| {
+        let ty = match ty {
+            Type::BigInt => String::new(),
+            _ => format!(" AS {}", type_sql(ty)),
+        };
+        let options = sequence_options(options);
+        format!("CREATE SEQUENCE {}{ty}{options}", full(name))
+    };
+    let own = |sequence: &Name, table: &Name, column: &str| {
+        let (sequence, table) = (full(sequence), full(table));
+        format!(
+            "ALTER SEQUENCE {sequence} OWNED BY {table}.{}",
+            quote(column)
+        )
+    };
+    for x in &s.sequences {
+        out.push(create(&x.name, &x.ty, &x.options));
+    }
+    // Columns that count, but not as `serial` would.
+    let mut owned = Vec::new();
+    for t in &s.tables {
+        for c in &t.columns {
+            let Some(a) = c.auto.as_ref().filter(|a| a.kind == AutoKind::Serial) else {
+                continue;
+            };
+            if column(&t.name, c).contains("nextval(") {
+                out.push(create(&a.sequence, &c.ty, &a.options));
+                owned.push(own(&a.sequence, &t.name, &c.name));
+            }
+        }
+    }
+    for x in &s.sequences {
+        if let Some((table, column)) = &x.owned_by {
+            owned.push(own(&x.name, table, column));
+        }
+    }
+    (out, owned)
+}
+
+fn invalid_checks(s: &Schema) -> Vec<String> {
+    let mut out = Vec::new();
+    for d in &s.domains {
+        for c in d.checks.iter().filter(|c| c.not_valid) {
+            let name = full(&d.name);
+            out.push(format!("ALTER DOMAIN {name} ADD {} NOT VALID", check(c)));
+        }
+    }
+    for t in &s.tables {
+        for c in t.checks.iter().filter(|c| c.not_valid) {
+            let on = full(&t.name);
+            out.push(format!("ALTER TABLE {on} ADD {} NOT VALID", check(c)));
+        }
+    }
+    out
+}
+
+/// What comes after all indexes.
+fn ending(s: &Schema) -> Vec<String> {
+    let mut out = Vec::new();
+    // Keys that others point to are there by now, also those among the first.
+    for refers in [false, true] {
+        for t in &s.tables {
+            for c in &t.constraints {
+                if c.definition.starts_with("FOREIGN KEY") == refers {
+                    let (on, name) = (full(&t.name), quote(&c.name));
+                    let sql = &c.definition;
+                    out.push(format!("ALTER TABLE {on} ADD CONSTRAINT {name} {sql}"));
+                }
+            }
+        }
+    }
+    for t in &s.tables {
+        for k in &t.foreign_keys {
+            let (on, name) = (full(&t.name), quote(&k.name));
+            out.push(format!(
+                "ALTER TABLE {on} ADD CONSTRAINT {name} {}",
+                foreign_key(k)
+            ));
+        }
+    }
+    for t in &s.triggers {
+        // Versions before 11 know only this word, and later ones too.
+        let sql = t
+            .definition
+            .replace(" EXECUTE FUNCTION ", " EXECUTE PROCEDURE ");
+        out.push(sql);
+        let how = match t.fires {
+            Fires::Usually => continue,
+            Fires::Never => "DISABLE",
+            Fires::OnReplicas => "ENABLE REPLICA",
+            Fires::Always => "ENABLE ALWAYS",
+        };
+        let (on, name) = (full(&t.on), quote(&t.name));
+        out.push(format!("ALTER TABLE {on} {how} TRIGGER {name}"));
+    }
+    let late = s.other.iter().filter(|o| !EARLY.contains(&o.kind.as_str()));
+    out.extend(late.map(|o| o.definition.clone()));
+    comments(s, &mut out);
+    out
+}
+
+/// Statements as a script.
+pub(crate) fn script(statements: &[String]) -> String {
+    let mut text = String::new();
+    for statement in statements {
+        text += statement.trim_end().trim_end_matches(';');
+        text += ";\n";
+    }
+    text
+}
+
+/// Statements as a script for `psql`. What begins with a backslash would be a command of
+/// that, wherever it thinks that a text has ended; so these go to the server as a whole.
+pub(crate) fn for_psql(statements: &[String]) -> String {
+    let mut text = String::new();
+    for statement in statements {
+        match statement.contains('\\') {
+            true => text += &format!("SELECT {} \\gexec\n", plain(statement)),
+            false => text += &script(std::slice::from_ref(statement)),
+        }
+    }
+    text
+}
+
+/// A text in quotes, as `psql` and the server read it with `standard_conforming_strings`.
+pub(crate) fn plain(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// The statements that make a schema around its rows.
+pub(crate) struct Steps {
+    /// Everything that rows need.
+    pub before: Vec<String>,
+    /// Keys and indexes of tables that have nothing to do with each other, so that these
+    /// can be made at the same time.
+    pub indexes: Vec<Vec<String>>,
+    pub after: Vec<String>,
+}
+
 impl Schema {
     /// The SQL that makes this schema in an empty database. drain never runs it by
     /// itself.
     pub fn to_sql(&self) -> String {
-        let mut out = vec![
-            "SET client_min_messages = warning".to_string(),
-            "SET check_function_bodies = off".into(),
-            "SET search_path = public".into(),
-        ];
-        for s in self.schemas.iter().filter(|s| s.name != "public") {
-            out.push(format!("CREATE SCHEMA {}", quote(&s.name)));
-        }
-        for e in &self.extensions {
-            let (name, schema) = (quote(&e.name), quote(&e.schema));
-            out.push(format!(
-                "CREATE EXTENSION IF NOT EXISTS {name} WITH SCHEMA {schema}"
-            ));
-        }
-        for e in &self.enums {
-            let values: Vec<_> = e.values.iter().map(|v| literal(v)).collect();
-            out.push(format!(
-                "CREATE TYPE {} AS ENUM ({})",
-                full(&e.name),
-                values.join(", ")
-            ));
-        }
-        for s in &self.sequences {
-            let ty = match s.ty {
-                Type::BigInt => String::new(),
-                _ => format!(" AS {}", type_sql(&s.ty)),
-            };
-            let options = sequence_options(&s.options);
-            out.push(format!("CREATE SEQUENCE {}{ty}{options}", full(&s.name)));
-        }
-        // Columns that count, but not as `serial` would.
-        let mut owned: Vec<(String, String)> = Vec::new();
+        let (mut out, owned) = beginning(self);
+        out.extend(ordered(nodes(self, true)));
+        out.extend(owned);
+        out.extend(invalid_checks(self));
         for t in &self.tables {
-            for c in &t.columns {
-                let Some(a) = c.auto.as_ref().filter(|a| a.kind == AutoKind::Serial) else {
-                    continue;
-                };
-                if column(&t.name, c).contains("nextval(") {
-                    let name = full(&a.sequence);
-                    let ty = match c.ty {
-                        Type::BigInt => String::new(),
-                        _ => format!(" AS {}", type_sql(&c.ty)),
-                    };
-                    let options = sequence_options(&a.options);
-                    out.push(format!("CREATE SEQUENCE {name}{ty}{options}"));
-                    owned.push((name, format!("{}.{}", full(&t.name), quote(&c.name))));
-                }
-            }
-        }
-        for s in &self.sequences {
-            if let Some((table, column)) = &s.owned_by {
-                owned.push((full(&s.name), format!("{}.{}", full(table), quote(column))));
-            }
-        }
-        out.extend(ordered(nodes(self)));
-        for (sequence, column) in owned {
-            out.push(format!("ALTER SEQUENCE {sequence} OWNED BY {column}"));
-        }
-        for d in &self.domains {
-            for c in d.checks.iter().filter(|c| c.not_valid) {
-                out.push(format!(
-                    "ALTER DOMAIN {} ADD {} NOT VALID",
-                    full(&d.name),
-                    check(c)
-                ));
-            }
-        }
-        for t in &self.tables {
-            let on = full(&t.name);
-            for c in t.checks.iter().filter(|c| c.not_valid) {
-                out.push(format!("ALTER TABLE {on} ADD {} NOT VALID", check(c)));
-            }
             out.extend(t.indexes.iter().map(|i| index(&t.name, i)));
         }
         for v in &self.views {
             out.extend(v.indexes.iter().map(|i| index(&v.name, i)));
         }
-        // Keys that others point to are there by now, also those among the first.
-        for refers in [false, true] {
-            for t in &self.tables {
-                for c in &t.constraints {
-                    if c.definition.starts_with("FOREIGN KEY") == refers {
-                        let (on, name) = (full(&t.name), quote(&c.name));
-                        let sql = &c.definition;
-                        out.push(format!("ALTER TABLE {on} ADD CONSTRAINT {name} {sql}"));
-                    }
+        out.extend(ending(self));
+        script(&out)
+    }
+
+    /// The same for a database that gets rows too. Only the views in `filled` are filled.
+    pub(crate) fn steps(&self, filled: &[Name]) -> Steps {
+        let nodes = nodes(self, false);
+        let wait = can_wait(self, &nodes);
+        let order = order(&nodes);
+        let (mut before, owned) = beginning(self);
+        let (mut late, mut late_names) = (Vec::new(), Vec::new());
+        for i in order {
+            let node = &nodes[i];
+            let empty = node.is == Is::View
+                && self.views.iter().any(|v| {
+                    v.materialized
+                        && Some(&v.name) == node.name.as_ref()
+                        && !filled.contains(&v.name)
+                });
+            let sql = node.sql.clone() + if empty { "\nWITH NO DATA" } else { "" };
+            match wait[i] {
+                true => {
+                    late.push(sql);
+                    late_names.extend(node.name.clone());
                 }
+                false => before.push(sql),
             }
         }
+        before.extend(owned);
+        let (mut indexes, mut after, mut last) = (Vec::new(), Vec::new(), Vec::new());
         for t in &self.tables {
-            for k in &t.foreign_keys {
-                let (on, name) = (full(&t.name), quote(&k.name));
-                out.push(format!(
-                    "ALTER TABLE {on} ADD CONSTRAINT {name} {}",
-                    foreign_key(k)
-                ));
+            let on = full(&t.name);
+            let of_keys = keys(t).map(|(k, kind)| format!("ALTER TABLE {on} ADD {}", key(kind, k)));
+            let mut all: Vec<String> = of_keys.collect();
+            for i in &t.indexes {
+                let sql = index(&t.name, i);
+                let waits = mentioned(&sql).iter().any(|n| late_names.contains(n));
+                if waits { &mut last } else { &mut all }.push(sql);
+            }
+            let alone = t.partition_by.is_none()
+                && t.partition_of.is_none()
+                && t.inherits.is_empty()
+                && !self.tables.iter().any(|o| o.inherits.contains(&t.name));
+            match alone {
+                true if all.is_empty() => {}
+                true => indexes.push(all),
+                false => after.extend(all),
             }
         }
-        for t in &self.triggers {
-            // Versions before 11 know only this word, and later ones too.
-            let sql = t
-                .definition
-                .replace(" EXECUTE FUNCTION ", " EXECUTE PROCEDURE ");
-            out.push(sql);
-            let how = match t.fires {
-                Fires::Usually => continue,
-                Fires::Never => "DISABLE",
-                Fires::OnReplicas => "ENABLE REPLICA",
-                Fires::Always => "ENABLE ALWAYS",
+        after.extend(late);
+        after.extend(last);
+        after.extend(invalid_checks(self));
+        for v in &self.views {
+            after.extend(v.indexes.iter().map(|i| index(&v.name, i)));
+        }
+        after.extend(ending(self));
+        Steps {
+            before,
+            indexes,
+            after,
+        }
+    }
+
+    /// Materialized views that can be filled if `empty` ones are not, each after those
+    /// that it reads.
+    pub(crate) fn fillable(&self, empty: impl Fn(&Name) -> bool) -> Vec<Name> {
+        let nodes = nodes(self, false);
+        let by_name = by_name(&nodes);
+        let mut found = Vec::new();
+        for i in order(&nodes) {
+            let name = nodes[i].name.as_ref();
+            let Some(v) = self
+                .views
+                .iter()
+                .find(|v| Some(&v.name) == name && nodes[i].is == Is::View)
+            else {
+                continue;
             };
-            let (on, name) = (full(&t.on), quote(&t.name));
-            out.push(format!("ALTER TABLE {on} {how} TRIGGER {name}"));
+            // All that it reads, also through other views and functions.
+            let (mut seen, mut next) = (vec![false; nodes.len()], vec![i]);
+            let mut fine = v.materialized;
+            while let Some(i) = next.pop() {
+                if std::mem::replace(&mut seen[i], true) {
+                    continue;
+                }
+                let name = nodes[i].name.as_ref();
+                let is_empty = |v: &View| v.materialized && Some(&v.name) == name && empty(&v.name);
+                fine &= nodes[i].is != Is::View || !self.views.iter().any(is_empty);
+                let needs = nodes[i].needs.iter();
+                next.extend(
+                    needs
+                        .flat_map(|n| by_name.get(n).into_iter().flatten())
+                        .copied(),
+                );
+            }
+            if fine {
+                found.push(v.name.clone());
+            }
         }
-        let late = self
-            .other
-            .iter()
-            .filter(|o| !EARLY.contains(&o.kind.as_str()));
-        out.extend(late.map(|o| o.definition.clone()));
-        comments(self, &mut out);
-        let mut text = String::new();
-        for statement in out {
-            text += statement.trim_end().trim_end_matches(';');
-            text += ";\n";
-        }
-        text
+        found
     }
 }
 
@@ -694,6 +931,8 @@ mod tests {
         let sql = s.to_sql();
         let at = |text: &str| sql.find(text).unwrap();
         assert!(at("VIEW c") < at("VIEW b") && at("VIEW b") < at("VIEW a"));
+        let view_sql = s.steps(&[]).after.join(";");
+        assert!(view_sql.find("VIEW c") < view_sql.find("VIEW a"));
         // A type is not the table that is called like it elsewhere.
         let mut t = Table::new(Name::public("spans"));
         let ty = Type::named(Name::new("app", "spans"));
@@ -719,5 +958,69 @@ mod tests {
         // Even if it cannot work.
         s.views = vec![view("a", "b"), view("b", "a")];
         assert_eq!(s.to_sql().matches("CREATE VIEW").count(), 2);
+    }
+
+    #[test]
+    fn splits_around_rows() {
+        let mut orders = Table::new(Name::public("orders"));
+        orders.columns = vec![Column::new("item", Type::Int)];
+        let mut items = Table::new(Name::public("items"));
+        items.columns = vec![Column::new("id", Type::Int)];
+        items.columns[0].default = Some(Value::Sql("plain(1)".into()));
+        items.primary_key = Some(Key::new("items_pkey", vec!["id".into()]));
+        let constraint = Constraint {
+            name: "orders_item_fkey".into(),
+            definition: "FOREIGN KEY (item) REFERENCES items (id)".into(),
+            comment: None,
+        };
+        orders.constraints = vec![constraint];
+        let function = |name: &str, body: &str| Function {
+            name: Name::public(name),
+            arguments: "integer".into(),
+            procedure: false,
+            definition: format!("CREATE FUNCTION {name}(integer) BEGIN ATOMIC {body}; END"),
+            comment: None,
+        };
+        let s = Schema {
+            tables: vec![orders, items],
+            functions: vec![
+                function("plain", "SELECT 1"),
+                function("reads", "TABLE totals"),
+            ],
+            views: vec![View {
+                name: Name::public("totals"),
+                materialized: true,
+                definition: "SELECT id FROM items GROUP BY id;".into(),
+                options: Vec::new(),
+                indexes: Vec::new(),
+                comment: None,
+            }],
+            triggers: vec![Trigger {
+                name: "t".into(),
+                on: Name::public("items"),
+                definition: "CREATE TRIGGER t EXECUTE FUNCTION plain()".into(),
+                fires: Fires::Usually,
+                comment: None,
+            }],
+            ..Schema::default()
+        };
+        let steps = s.steps(&[]);
+        let (before, after) = (script(&steps.before), script(&steps.after));
+        let indexes = steps.indexes.concat().join(";");
+        for text in ["CREATE TABLE items", "FUNCTION plain"] {
+            assert!(before.contains(text), "{text}: {before}");
+        }
+        for text in ["VIEW totals", "FUNCTION reads", "FOREIGN KEY", "TRIGGER"] {
+            assert!(
+                after.contains(text) && !before.contains(text),
+                "{text}: {after}"
+            );
+        }
+        assert!(indexes.contains("PRIMARY KEY") && !before.contains("PRIMARY KEY"));
+        assert!(after.contains("WITH NO DATA"));
+        let filled = s.fillable(|_| false);
+        assert_eq!(filled, [Name::public("totals")]);
+        assert!(!script(&s.steps(&filled).after).contains("WITH NO DATA"));
+        assert!(s.fillable(|v| *v == filled[0]).is_empty());
     }
 }

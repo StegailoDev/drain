@@ -89,6 +89,23 @@ impl<'a> Cmd<'a> {
         }
     }
 
+    /// Lets the program read a file that was written into the directory `from` of this
+    /// computer, which [`file`](Self::file) has made known as `inside`.
+    pub fn share(toolbox: &Toolbox, from: &Path, inside: &str, ctx: &Ctx) -> Result<()> {
+        let Home::Container(name) = &toolbox.home else {
+            return Ok(());
+        };
+        let to = format!("{name}:{inside}");
+        docker(&["cp", "-q", &from.to_string_lossy(), &to], ctx)
+    }
+
+    /// Removes such a file there.
+    pub fn unshare(toolbox: &Toolbox, inside: &str, ctx: &Ctx) {
+        if let Home::Container(name) = &toolbox.home {
+            let _ = docker(&["exec", "-u", "0", name, "rm", "-rf", inside], ctx);
+        }
+    }
+
     pub fn is_local(&self) -> bool {
         matches!(self.toolbox.home, Home::Directory(_))
     }
@@ -301,6 +318,35 @@ impl<'a> Cmd<'a> {
         }
     }
 
+    /// Starts it for a conversation.
+    pub fn talk(self) -> Result<Talk<'a>> {
+        let mut running = self.spawn(Stdio::piped())?;
+        let (stdin, stdout) = {
+            let mut child = running.child();
+            (child.stdin.take(), child.stdout.take())
+        };
+        let (Some(mut stdin), Some(stdout)) = (stdin, stdout) else {
+            return Err(err!(Other, "internal error"));
+        };
+        // Somebody has to read the answers while it is still told more.
+        let (say, said) = std::sync::mpsc::channel::<Vec<u8>>();
+        sys::thread("drain-in", move || {
+            for text in said {
+                let sent = stdin.write_all(&text);
+                if sent.and_then(|()| stdin.flush()).is_err() {
+                    return;
+                }
+            }
+        })?;
+        Ok(Talk {
+            cmd: self,
+            running: Some(running),
+            say: Some(say),
+            answers: BufReader::with_capacity(256 << 10, stdout),
+            marks: 0,
+        })
+    }
+
     fn finish(&self, running: Running, copied: std::result::Result<(), Failed>) -> Result<()> {
         let (status, said) = running.wait()?;
         self.ctx.check()?;
@@ -318,6 +364,78 @@ impl<'a> Cmd<'a> {
             return Ok(());
         }
         Err(explain(&self.program, &said, status))
+    }
+}
+
+/// A `psql` that is told what to do step by step.
+pub struct Talk<'a> {
+    cmd: Cmd<'a>,
+    /// `None` if it has ended.
+    running: Option<Running>,
+    say: Option<std::sync::mpsc::Sender<Vec<u8>>>,
+    pub answers: BufReader<std::process::ChildStdout>,
+    marks: u32,
+}
+
+impl Talk<'_> {
+    /// Tells it something without waiting for the answer.
+    pub fn say(&self, text: impl Into<Vec<u8>>) {
+        if let Some(say) = &self.say {
+            // If it has ended, the next answer tells why.
+            let _ = say.send(text.into());
+        }
+    }
+
+    /// What it prints for `text`.
+    pub fn ask(&mut self, text: impl Into<Vec<u8>>) -> Result<String> {
+        self.marks += 1;
+        let mark = format!("drain-{}-{}", std::process::id(), self.marks);
+        self.say(text);
+        self.say(format!("\n\\echo {mark}\n"));
+        let mut all = Vec::new();
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            self.cmd.ctx.check()?;
+            match self.answers.read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => return Err(self.why()),
+                Ok(_) if line.trim_ascii_end() == mark.as_bytes() => break,
+                Ok(_) => all.extend_from_slice(&line),
+            }
+        }
+        Ok(String::from_utf8_lossy(&all).trim_end().replace('\r', ""))
+    }
+
+    /// Why it has ended before it should.
+    pub fn why(&mut self) -> Error {
+        self.say = None;
+        let Some(running) = self.running.take() else {
+            return err!(Other, "{} has ended", self.cmd.program);
+        };
+        match self.cmd.finish(running, Ok(())) {
+            Err(e) => e,
+            Ok(()) => err!(ToolFailed, "{} has ended too early", self.cmd.program),
+        }
+    }
+
+    /// Waits for its orderly end.
+    pub fn end(mut self) -> Result<()> {
+        self.say = None;
+        let _ = std::io::copy(&mut self.answers, &mut std::io::sink());
+        match self.running.take() {
+            Some(running) => self.cmd.finish(running, Ok(())),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for Talk<'_> {
+    fn drop(&mut self) {
+        if let Some(running) = self.running.take() {
+            running.kill();
+            running.done.store(true, Relaxed);
+            let _ = lock(&running.child).wait();
+        }
     }
 }
 

@@ -15,6 +15,7 @@ pub(crate) mod sql;
 pub(crate) mod text;
 
 pub use diff::Change;
+pub(crate) use model::default_name;
 pub use model::*;
 
 use crate::error::Result;

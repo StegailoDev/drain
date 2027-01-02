@@ -142,6 +142,8 @@ pub struct Settings {
     pub databases: Vec<String>,
     pub tables: Vec<String>,
     pub exclude_tables: Vec<String>,
+    /// Only these columns of one table, out of an archive of the format `drain`.
+    pub columns: Vec<String>,
     pub schema_only: bool,
     pub data_only: bool,
     /// Also store roles and other things that belong to no database.
@@ -197,6 +199,7 @@ impl Default for Settings {
             databases: Vec::new(),
             tables: Vec::new(),
             exclude_tables: Vec::new(),
+            columns: Vec::new(),
             schema_only: false,
             data_only: false,
             globals: false,
@@ -245,6 +248,7 @@ pub const NAMES: &[(&str, ValueKind)] = &[
     ("database", ValueKind::Many),
     ("table", ValueKind::Many),
     ("exclude-table", ValueKind::Many),
+    ("column", ValueKind::Many),
     ("schema-only", ValueKind::Switch),
     ("data-only", ValueKind::Switch),
     ("globals", ValueKind::Switch),
@@ -314,6 +318,7 @@ impl Settings {
             "database" => &mut self.databases,
             "table" => &mut self.tables,
             "exclude-table" => &mut self.exclude_tables,
+            "column" => &mut self.columns,
             "tool-arg" => &mut self.tool_args,
             "identity" => return self.identity.clear(),
             _ => return,
@@ -371,6 +376,7 @@ impl Settings {
             "database" => self.databases.push(value.into()),
             "table" => self.tables.push(value.into()),
             "exclude-table" => self.exclude_tables.push(value.into()),
+            "column" => self.columns.push(value.into()),
             "schema-only" => self.schema_only = flag(value)?,
             "data-only" => self.data_only = flag(value)?,
             "globals" => self.globals = flag(value)?,
@@ -421,6 +427,27 @@ impl Settings {
 
     /// Finds settings that contradict each other, before anything is done.
     pub(crate) fn agree(&self) -> Result<()> {
+        if self.format.as_deref() == Some("drain") {
+            if self.incremental {
+                let e = err!(Usage, "backups of the format drain are always full");
+                return Err(e.with_hint(
+                    "incremental backups look for what is the same in a dump, and here it is compressed already; leave out --format drain for them",
+                ));
+            }
+            match self.compression() {
+                Compress::Gzip(_) => bail!(
+                    Usage,
+                    "the format drain is compressed with zstd, not with gzip"
+                ),
+                Compress::Zstd(level) if level > 19 => {
+                    bail!(
+                        Usage,
+                        "the format drain has the levels zstd:1 to zstd:19, not {level}"
+                    )
+                }
+                _ => {}
+            }
+        }
         if self.incremental {
             if let Compress::Gzip(_) = self.compression() {
                 bail!(
@@ -596,6 +623,8 @@ mod tests {
             "incremental\ncompress gzip",
             "incremental\ncompress-threads 4",
             "compress none\ncompress-long",
+            "format drain\nincremental",
+            "format drain\ncompress zstd:20",
             "password x\nencrypt-to age1x",
             "schema-only\ndata-only",
         ] {

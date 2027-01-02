@@ -3,7 +3,7 @@
 use crate::catalog::{Part, Run};
 use crate::code::Limit;
 use crate::code::jobs::Generated;
-use crate::jobs::{Backup, Check, Pruned, Restored, Verified};
+use crate::jobs::{Backup, Check, Exported, Pruned, Restored, Verified};
 use crate::schema::Change;
 use crate::schema::jobs::{Diff, Init};
 use crate::tools::Tool;
@@ -41,6 +41,20 @@ impl Restored {
         json!({
             "parts": parts(&self.parts),
             "bytes": self.bytes,
+            "elapsed_s": self.elapsed.as_secs_f64(),
+        })
+        .to_string()
+    }
+}
+
+impl Exported {
+    pub fn to_json(&self) -> String {
+        json!({
+            "file": self.file.as_ref().map(|f| f.to_string_lossy()),
+            "tables": self.tables,
+            "rows": self.rows,
+            "bytes": self.bytes,
+            "read": self.read,
             "elapsed_s": self.elapsed.as_secs_f64(),
         })
         .to_string()

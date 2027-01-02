@@ -780,7 +780,7 @@ mod tests {
             let _ = read_fixed(&mut Input(&data), 8, 5);
             let _ = read_strings(&mut Input(&data), 9);
         }
-        let mut deep = vec![DELTA, 0].repeat(50);
+        let mut deep = [DELTA, 0].repeat(50);
         deep.extend([CONST, 0]);
         assert!(read_ints(&mut Input(&deep), 100).is_err());
     }

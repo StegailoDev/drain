@@ -7,6 +7,7 @@ mod redis;
 #[cfg(feature = "sqlite")]
 mod sqlite;
 
+use crate::archive::Archive;
 use crate::catalog::Part;
 use crate::error::{Result, bail};
 use crate::event::Ctx;
@@ -56,6 +57,19 @@ pub trait Engine {
     fn occupied(&self, part: &Part) -> Result<Option<String>>;
 
     fn restore(&self, part: &Part, input: &mut dyn Read) -> Result<()>;
+
+    /// Like [`occupied`](Self::occupied), for what the settings want of an archive.
+    fn occupied_by(&self, part: &Part, _: &Archive) -> Result<Option<String>> {
+        self.occupied(part)
+    }
+
+    /// Restores what the settings want of an archive.
+    fn load(&self, _: &Part, _: &Archive) -> Result<()> {
+        bail!(
+            Incompatible,
+            "an archive of the format drain is for PostgreSQL"
+        )
+    }
 }
 
 /// `repeatable` asks for dumps that change as little as the data does, for
@@ -90,6 +104,7 @@ pub fn supports(kind: Kind, settings: &Settings, names: &[&str]) -> Result<()> {
         ("database", !s.databases.is_empty()),
         ("table", !s.tables.is_empty()),
         ("exclude-table", !s.exclude_tables.is_empty()),
+        ("column", !s.columns.is_empty()),
         ("schema-only", s.schema_only),
         ("data-only", s.data_only),
         ("globals", s.globals),

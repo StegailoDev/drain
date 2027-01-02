@@ -1,0 +1,22 @@
+-- PostgreSQL 12 and later.
+CREATE TABLE computed (id integer PRIMARY KEY, first text, last text, full_name text GENERATED ALWAYS AS (coalesce(first || ' ', '') || last) STORED, t regtype);
+INSERT INTO computed (id, first, last, t) VALUES (1, 'A', 'B', 'integer'), (2, NULL, 'C', NULL);
+CREATE TABLE logs (at timestamptz NOT NULL, id bigserial, text text, PRIMARY KEY (at, id)) PARTITION BY RANGE (at);
+CREATE TABLE logs_old PARTITION OF logs DEFAULT;
+CREATE TABLE logs_2026 PARTITION OF logs FOR VALUES FROM ('2026-01-01') TO ('2027-01-01') PARTITION BY LIST (id);
+CREATE TABLE logs_2026_rest (text text, id bigint NOT NULL, at timestamptz NOT NULL);
+ALTER TABLE logs_2026 ATTACH PARTITION logs_2026_rest DEFAULT;
+CREATE TABLE logs_2026_1 PARTITION OF logs_2026 FOR VALUES IN (1, 2);
+CREATE INDEX ON logs (text);
+CREATE INDEX ON logs_old (id);
+INSERT INTO logs (at, text) SELECT '2025-12-01 00:00+00'::timestamptz + i * interval '1 hour', 'line ' || i FROM generate_series(1, 2000) i;
+CREATE TABLE hashed (id app.mood, n integer) PARTITION BY HASH (id);
+CREATE TABLE hashed_0 PARTITION OF hashed FOR VALUES WITH (MODULUS 2, REMAINDER 0);
+CREATE TABLE hashed_1 PARTITION OF hashed FOR VALUES WITH (MODULUS 2, REMAINDER 1);
+INSERT INTO hashed SELECT (enum_range(NULL::app.mood))[i % 4 + 1], i FROM generate_series(1, 100) i;
+CREATE TABLE to_logs (at timestamptz, id bigint, FOREIGN KEY (at, id) REFERENCES logs);
+INSERT INTO to_logs SELECT at, id FROM logs ORDER BY id LIMIT 5;
+CREATE FUNCTION app.log() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO public.seen_rows VALUES (-1); RETURN NULL; END $$;
+CREATE TRIGGER of_logs AFTER INSERT ON logs FOR EACH ROW EXECUTE FUNCTION app.log();
+CREATE TABLE since_12 (a jsonpath, b jsonpath[]);
+INSERT INTO since_12 VALUES ('$.a[*] ? (@.b > 1)', '{$,"strict $.\"x y\"",NULL}'), (NULL, '{}');

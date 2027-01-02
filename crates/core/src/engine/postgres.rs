@@ -1,10 +1,13 @@
 //! PostgreSQL. The URL goes to its own programs almost as it is, so everything that
 //! libpq can do works: all kinds of TLS, several hosts, sockets, services, GSS.
 
+mod load;
 mod schema;
+mod take;
 
 use super::{Engine, Found, Info, choose, pack, supports};
 use crate::ErrorKind;
+use crate::archive::Archive;
 use crate::catalog::Part;
 use crate::codec::broken;
 use crate::error::{Context, Result, bail, err};
@@ -14,8 +17,8 @@ use crate::source::{Kind, Source, encode};
 use crate::sys::{self, TempDir};
 use crate::tools::{self, Cmd, Toolbox, Version, Wanted};
 use crate::tunnel::Tunnel;
-use std::cell::OnceCell;
 use std::io::{Read, Write};
+use std::sync::OnceLock;
 
 /// Parameters that libpq takes from a URL. Libraries have others, on which it fails.
 const PARAMS: &[&str] = &[
@@ -85,16 +88,16 @@ pub struct Postgres {
     tunnel: Option<Tunnel>,
     /// `psql` of any version, to ask the server for its own.
     client: Toolbox,
-    server: OnceCell<Version>,
-    tools: OnceCell<Toolbox>,
+    server: OnceLock<Version>,
+    tools: OnceLock<Toolbox>,
     ctx: Ctx,
 }
 
 impl Postgres {
     pub fn new(source: &Source, settings: &Settings, repeatable: bool, ctx: &Ctx) -> Result<Self> {
-        let formats = ["custom", "directory", "tar", "sql", "basebackup"];
+        let formats = ["custom", "directory", "tar", "sql", "drain", "basebackup"];
         let format = choose(Kind::Postgres, settings.format.as_deref(), &formats)?;
-        let common = ["tools", "tool-version", "tool-arg", "ssh", "container"];
+        let common = ["tools", "tool-version", "ssh", "container"];
         let of_dumps = [
             "database",
             "table",
@@ -106,9 +109,23 @@ impl Postgres {
         let mut works = common.to_vec();
         if format != "basebackup" {
             works.extend(of_dumps);
+            works.push("column");
+        }
+        if format == "drain" && settings.data_only {
+            let e = err!(
+                Usage,
+                "an archive of the format drain always has the schema"
+            );
+            return Err(
+                e.with_hint("--data-only takes only the rows out of it when it is restored")
+            );
+        }
+        // No other program makes that one.
+        if format != "drain" {
+            works.push("tool-arg");
         }
         // Without a format, this may be about restoring, which can use several.
-        if format == "directory" || settings.format.is_none() {
+        if matches!(format, "directory" | "drain") || settings.format.is_none() {
             works.push("jobs");
         }
         supports(Kind::Postgres, settings, &works)?;
@@ -156,8 +173,8 @@ impl Postgres {
             repeatable,
             tunnel,
             client,
-            server: OnceCell::new(),
-            tools: OnceCell::new(),
+            server: OnceLock::new(),
+            tools: OnceLock::new(),
             ctx: ctx.clone(),
         })
     }
@@ -277,6 +294,16 @@ impl Postgres {
             server: Some(server.clone()),
         };
         tools::find(&wanted, &self.settings, &self.ctx)
+    }
+
+    /// `psql` that understands everything this server has to say.
+    fn psql(&self) -> Result<&Toolbox> {
+        let server = self.server()?.major();
+        // Bodies of functions in SQL came with 14: an older one cuts them into pieces.
+        match server < 14 || self.client.version.major() >= 14 {
+            true => Ok(&self.client),
+            false => self.tools(),
+        }
     }
 
     fn tools(&self) -> Result<&Toolbox> {
@@ -500,7 +527,10 @@ impl Engine for Postgres {
             version,
             tls,
             size: self.query(None, sizes).ok().and_then(|n| n.parse().ok()),
-            tool: Some(format!("pg_dump {}", self.tools()?)),
+            tool: Some(match self.format {
+                "drain" => format!("psql {}", self.psql()?),
+                _ => format!("pg_dump {}", self.tools()?),
+            }),
         })
     }
 
@@ -511,6 +541,7 @@ impl Engine for Postgres {
         let ext = match self.format {
             "custom" => "dump",
             "sql" => "sql",
+            "drain" => "drain",
             _ => "tar",
         };
         let part = |db: &str| Part::new(Some(db), self.format, ext);
@@ -537,10 +568,11 @@ impl Engine for Postgres {
     }
 
     fn dump(&self, part: &Part, out: &mut dyn Write) -> Result<()> {
-        let toolbox = self.tools()?;
         let s = &self.settings;
         match part.format.as_str() {
+            "drain" => return self.take(part.database.as_deref(), out),
             "globals" => {
+                let toolbox = self.tools()?;
                 let mut cmd = self.command(toolbox, "pg_dumpall", "--dbname", None);
                 // Clouds do not let anybody read these.
                 let readable = "SELECT has_table_privilege('pg_authid', 'SELECT')";
@@ -552,6 +584,7 @@ impl Engine for Postgres {
                 return cmd.args(["-w", "--globals-only"]).write_to(out);
             }
             "basebackup" => {
+                let toolbox = self.tools()?;
                 let cmd = self.command(toolbox, "pg_basebackup", "--dbname", Some("postgres"));
                 let cmd = cmd.args([
                     "-w",
@@ -565,6 +598,7 @@ impl Engine for Postgres {
             }
             _ => {}
         }
+        let toolbox = self.tools()?;
         let mut cmd = self.command(toolbox, "pg_dump", "--dbname", part.database.as_deref());
         // It would compress each table by itself, and worse than all together.
         cmd = cmd.args(["-w", "--compress=0"]);
@@ -631,6 +665,15 @@ impl Engine for Postgres {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    fn occupied_by(&self, part: &Part, archive: &Archive) -> Result<Option<String>> {
+        self.in_the_way(part, archive)
+    }
+
+    fn load(&self, part: &Part, archive: &Archive) -> Result<()> {
+        self.ensure(self.target(part))?;
+        self.load_archive(self.target(part), archive)
     }
 
     fn schema(&self) -> Result<Found> {

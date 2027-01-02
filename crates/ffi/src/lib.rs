@@ -265,6 +265,12 @@ fn perform(command: &str, s: &Settings) -> Result<(String, bool), Failure> {
             };
             format!("{{\"bytes\":{}}}", drain::dump(s, file.expose())?)
         }
+        "export" => {
+            let Some(file) = &s.out else {
+                return Err("export needs a file as \"out\"".into());
+            };
+            drain::export(s, file)?.to_json()
+        }
         "init" => drain::init(s)?.to_json(),
         "diff" => drain::diff(s)?.to_json(),
         "generate" => drain::generate(s)?.to_json(),

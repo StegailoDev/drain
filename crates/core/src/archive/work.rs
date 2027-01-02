@@ -7,7 +7,8 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Mutex, PoisonError};
 
 /// Does `work` with every item on so many threads, and passes the results on to `done`
-/// in the order of the items. The first error ends it.
+/// in the order of the items. This thread has the next item ready for them. The first error
+/// ends it.
 pub fn in_order<T: Send, R: Send>(
     threads: u32,
     mut items: impl Iterator<Item = T>,
@@ -36,7 +37,7 @@ pub fn in_order<T: Send, R: Send>(
         }
         let mut waiting: VecDeque<Receiver<Result<R>>> = VecDeque::new();
         loop {
-            while waiting.len() < threads as usize {
+            while waiting.len() <= threads as usize {
                 let Some(item) = items.next() else {
                     break;
                 };

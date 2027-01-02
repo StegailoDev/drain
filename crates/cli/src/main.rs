@@ -53,8 +53,8 @@ fn main() -> ExitCode {
 }
 
 const COMMANDS: &[&str] = &[
-    "check", "backup", "list", "restore", "verify", "prune", "dump", "init", "diff", "generate",
-    "tools", "keygen", "update", "guide",
+    "check", "backup", "list", "restore", "verify", "prune", "dump", "export", "init", "diff",
+    "generate", "tools", "keygen", "update", "guide",
 ];
 
 /// Two things were compared, and they are not the same.
@@ -325,6 +325,24 @@ fn perform(command: &str, mut s: Settings, places: &[&str], ui: &ui::Ui) -> Resu
                         ));
                     }
                     ui.dumped(drain::dump_to(&s, std::io::stdout())?);
+                }
+            }
+        }
+        "export" => {
+            too_many(1, "drain export ARCHIVE [--out FILE]")?;
+            if let Some(from) = places.first() {
+                s.set("from", from)?;
+            }
+            match s.out.clone() {
+                Some(file) if file.as_os_str() != "-" => ui.exported(&drain::export(&s, file)?),
+                _ if ui.json() => {
+                    return Err(usage(
+                        "--json and the SQL cannot both go to stdout",
+                        "drain export ARCHIVE --out FILE",
+                    ));
+                }
+                _ => {
+                    drain::export_to(&s, std::io::stdout())?;
                 }
             }
         }

@@ -559,12 +559,18 @@ fn left_out(major: u32, class: &str, of_class: &str, of_type: &str) -> String {
 
 /// The script, which changes nothing and sees one moment.
 pub fn script(major: u32) -> String {
+    format!(
+        "\\set ON_ERROR_STOP 1\nBEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n{}COMMIT;\n",
+        questions(major)
+    )
+}
+
+/// The same for within a transaction.
+pub fn questions(major: u32) -> String {
     // Names outside of `public` are printed with their schema, and values always in the
     // same way.
     let mut script = String::from(
-        "\\set ON_ERROR_STOP 1\n\
-         BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\n\
-         SET LOCAL search_path = public;\n\
+        "SET LOCAL search_path = public;\n\
          SET LOCAL client_encoding = 'UTF8';\n\
          SET LOCAL timezone = 'UTC';\n\
          SET LOCAL datestyle = 'ISO, YMD';\n\
@@ -574,7 +580,7 @@ pub fn script(major: u32) -> String {
     for (kind, query) in queries(major) {
         script += &format!("SELECT '{kind}'||chr(9)||row_to_json(r) FROM ({query}) r;\n");
     }
-    script + "COMMIT;\n"
+    script
 }
 
 fn string(row: &Json, key: &str) -> String {

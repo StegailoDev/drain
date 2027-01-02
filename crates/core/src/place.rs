@@ -1,6 +1,7 @@
 //! The place where backups are kept: a directory, another computer or S3. All of it
 //! goes through dsync, and nothing there is ever changed, only added and removed.
 
+use crate::archive::read::{Local, ReadAt};
 use crate::error::{Context, Result, bail, err};
 use crate::event::Ctx;
 use crate::settings::Settings;
@@ -216,6 +217,21 @@ impl Place {
             }
         }
         Ok(())
+    }
+
+    /// Reads parts of a file without fetching it, where that is possible.
+    pub fn read_at(&self, path: &str, all: &Listing) -> Result<Option<Arc<dyn ReadAt>>> {
+        if !all.contains_key(path) {
+            bail!(Corrupt, "{}/{path} is missing", self.url);
+        }
+        Ok(match dsync::Location::parse(&self.url)? {
+            dsync::Location::Local(dir) => {
+                let path = Path::new(&dir).join(path);
+                let file = std::fs::File::open(&path).context(path.display())?;
+                Some(Arc::new(Local::new(file)?))
+            }
+            _ => None,
+        })
     }
 
     /// Makes the local directory `to` the same as the directory `dir` there, except

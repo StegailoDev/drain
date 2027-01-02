@@ -6,8 +6,11 @@
 
 pub mod copy;
 pub mod data;
+pub mod export;
 mod pack;
+pub mod part;
 pub mod read;
+pub mod text;
 pub mod values;
 pub mod work;
 
@@ -330,6 +333,28 @@ impl Archive {
             true => Ok(()),
             false => Err(damaged("data.drn does not match its checksum")),
         }
+    }
+}
+
+impl Archive {
+    /// Reads everything in it, and compares all checksums and numbers.
+    pub fn check_all(
+        &self,
+        threads: u32,
+        mut passed: impl FnMut(usize) -> Result<()>,
+    ) -> Result<()> {
+        self.check_frame(&mut passed)?;
+        let index = self.index();
+        let oids = vec![0; index.types.len()];
+        let tables = index.tables.iter();
+        let groups = tables.flat_map(|t| t.groups.iter().map(move |g| (t, g)));
+        let read = |(table, group): (&data::Table, _)| {
+            let columns: Vec<usize> = (0..table.columns.len()).collect();
+            let fetched = self.data.fetch(group, &columns)?;
+            let values = self.data.values(table, &columns, &fetched, &oids);
+            values.map(drop).map_err(|e| e.context(&table.name))
+        };
+        work::in_order(threads, groups, read, |()| passed(0))
     }
 }
 

@@ -2,7 +2,7 @@
 //! which tells what is where. It needs nothing of the text of the schema.
 
 use super::pack::{self, Input, damaged};
-use super::read::{ReadAt, Region};
+use super::read::Region;
 use super::values::{self, DEEPEST, Kind, Type, Values, fields};
 use crate::error::{Result, bail, err};
 use crate::schema::Name;

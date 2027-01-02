@@ -3,7 +3,9 @@
 
 use crate::Failure;
 use crate::update::Update;
-use drain::{Backup, Check, Diff, Event, Generated, Init, Pruned, Restored, Run, Tool, Verified};
+use drain::{
+    Backup, Check, Diff, Event, Exported, Generated, Init, Pruned, Restored, Run, Tool, Verified,
+};
 use serde_json::json;
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Write};
@@ -269,6 +271,14 @@ impl Ui {
             false if !self.output.quiet => self.line(&human(bytes)),
             false => {}
         }
+    }
+
+    pub fn exported(&self, e: &Exported) {
+        self.result("export", &e.to_json(), || {
+            let file = e.file.as_deref().unwrap_or("-".as_ref());
+            let (tables, rows, size) = (e.tables, e.rows, human(e.bytes));
+            format!("{}: {tables} tables, {rows} rows, {size}", file.display())
+        });
     }
 
     pub fn initialized(&self, i: &Init) {

@@ -1,5 +1,7 @@
 //! The jobs from beginning to end: what `lib.rs` offers, step by step.
 
+use crate::archive::read::{Counted as CountedAt, Local, ReadAt};
+use crate::archive::{self, Archive};
 use crate::catalog::{Catalog, Part, Run, StoredFile, cache_of, id_of};
 use crate::codec::{self, Encoder, broken, decode, hash_file};
 use crate::engine::{self, Engine, Info};
@@ -13,8 +15,10 @@ use crate::settings::{Compress, Settings};
 use crate::source::{Kind, Source};
 use crate::sys::{self, TempDir};
 use std::fs::{self, File};
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 
 /// What [`backup`](crate::backup) has done.
@@ -463,6 +467,14 @@ fn file_name(run: &Run, parts: &[Part], n: usize, ending: &str) -> String {
     format!("{name}.{}{ending}", part.ext)
 }
 
+/// How a dump of this format is compressed as a whole. Some do that by themselves.
+fn around(format: &str, compress: Compress) -> Compress {
+    match format {
+        "drain" => Compress::None,
+        _ => compress,
+    }
+}
+
 fn dump_files(
     engine: &dyn Engine,
     parts: &mut [Part],
@@ -481,11 +493,11 @@ fn dump_files(
         .filter(|r| r.series() == run.series())
         .max_by_key(|r| r.time());
     sys::ensure_space(stage.path(), earlier.map_or(0, |r| r.stored))?;
-    let compress = settings.compression();
-    let ending =
-        codec::suffix(compress).to_string() + if sealer.is_some() { seal::SUFFIX } else { "" };
     let mut files = Vec::new();
     for n in 0..parts.len() {
+        let compress = around(&parts[n].format, settings.compression());
+        let sealed = if sealer.is_some() { seal::SUFFIX } else { "" };
+        let ending = codec::suffix(compress).to_string() + sealed;
         let path = file_name(run, parts, n, &ending);
         let (threads, long) = (settings.compress_threads, settings.compress_long);
         let file = stage.join(&path);
@@ -672,6 +684,59 @@ fn read_parts(
     Ok(())
 }
 
+/// An archive of the format `drain`, of which only parts are read.
+struct Opened {
+    archive: Archive,
+    /// How many bytes of the file were read.
+    read: Arc<AtomicU64>,
+    /// Where it is, if it had to be fetched.
+    _temp: Option<TempDir>,
+}
+
+impl Opened {
+    fn new(source: Arc<dyn ReadAt>, keys: &Keys, temp: Option<TempDir>) -> Result<Self> {
+        let read = Arc::new(AtomicU64::new(0));
+        let counted = CountedAt {
+            inner: source,
+            bytes: read.clone(),
+        };
+        Ok(Self {
+            archive: Archive::open(Arc::new(counted), keys)?,
+            read,
+            _temp: temp,
+        })
+    }
+
+    /// The dump `n` of a backup, without fetching it if that is possible.
+    fn of(run: &Run, n: usize, open: &Open, settings: &Settings) -> Result<Self> {
+        let (place, file) = (&open.place, &run.files[n]);
+        let all = &open.catalog.files;
+        let keys = Keys::from(settings)?;
+        let (source, temp) = match place.read_at(&file.path, all)? {
+            Some(source) => (source, None),
+            None => {
+                let temp = TempDir::new(settings.temp_dir.as_deref())?;
+                let path = fetch(place, all, file, &temp)?;
+                (Arc::new(Local::new(File::open(path)?)?) as _, Some(temp))
+            }
+        };
+        let of = format!("{}/{}", place.url(), file.path);
+        if source.size() != file.size {
+            bail!(
+                Corrupt,
+                "{of} has {} bytes instead of {}",
+                source.size(),
+                file.size
+            );
+        }
+        Self::new(source, &keys, temp).map_err(|e| e.context(of))
+    }
+}
+
+fn is_archive(run: &Run, n: usize) -> bool {
+    !run.incremental && run.parts[n].format == "drain"
+}
+
 /// Reads what is left, and compares the size of all of it.
 fn read_to_end(input: &mut Counted<&mut dyn Read>, part: &Part) -> Result<()> {
     io::copy(input, &mut io::sink()).map_err(broken)?;
@@ -694,7 +759,20 @@ pub fn verify(settings: &Settings, ctx: &Ctx) -> Result<Verified> {
         .find(wanted.as_deref().or(settings.name.as_deref()), &url)?;
     let contents = !run.encrypted || !Keys::from(settings)?.is_empty();
     if contents {
-        let all: Vec<usize> = (0..run.parts.len()).collect();
+        let (archives, all): (Vec<usize>, Vec<usize>) =
+            (0..run.parts.len()).partition(|n| is_archive(run, *n));
+        for n in archives {
+            let temp = TempDir::new(settings.temp_dir.as_deref())?;
+            let (place, file) = (&open.place, &run.files[n]);
+            let path = fetch(place, &open.catalog.files, file, &temp)?;
+            let local = Arc::new(Local::new(File::open(path)?)?);
+            let opened = Opened::new(local, &Keys::from(settings)?, None);
+            let checked = opened.and_then(|o| {
+                let threads = settings.compress_threads;
+                o.archive.check_all(threads, |n| ctx.advance(n))
+            });
+            checked.map_err(|e| e.context(format!("{}/{}", place.url(), file.path)))?;
+        }
         read_parts(run, &all, &open, settings, |part, input| {
             let mut input = Counted {
                 inner: input,
@@ -761,13 +839,45 @@ impl Destination {
     }
 
     /// Nothing is written over unless `replace` says so.
-    fn check(&self, parts: &[&Part], replace: bool) -> Result<()> {
-        if replace {
+    fn check(&self, parts: &[(&Part, Option<Opened>)], settings: &Settings) -> Result<()> {
+        let s = settings;
+        for (part, opened) in parts {
+            // Some of it can only be taken out of an archive that says where it is.
+            let refused = match (self, opened) {
+                (Self::Database(..), None) => [
+                    (!s.columns.is_empty(), "column"),
+                    (!s.exclude_tables.is_empty(), "exclude-table"),
+                ],
+                (Self::Files(_), _) if part.format == "drain" => [
+                    (!s.columns.is_empty(), "column"),
+                    (
+                        !s.tables.is_empty() || !s.exclude_tables.is_empty(),
+                        "table",
+                    ),
+                ],
+                _ => [(false, ""); 2],
+            };
+            if let Some((_, name)) = refused.iter().find(|(given, _)| *given) {
+                let e = err!(
+                    Usage,
+                    "{name} does not work with a dump of the format {} here",
+                    part.format
+                );
+                return Err(match self {
+                    Self::Files(_) => e.with_hint("drain export writes some tables as SQL"),
+                    _ => e.with_hint("it needs a backup that was made with --format drain"),
+                });
+            }
+        }
+        if s.replace {
             return Ok(());
         }
-        for part in parts {
+        for (part, opened) in parts {
             let occupied = match self {
-                Self::Database(engine, _) => engine.occupied(part)?,
+                Self::Database(engine, _) => match opened {
+                    Some(opened) => engine.occupied_by(part, &opened.archive)?,
+                    None => engine.occupied(part)?,
+                },
                 Self::Files(path) => {
                     let path = file_for(path, part, parts.len());
                     path.is_file().then(|| format!("{} exists", path.display()))
@@ -882,9 +992,28 @@ pub fn restore(settings: &Settings, ctx: &Ctx) -> Result<Restored> {
         );
         return Err(e.with_hint("choose one with --database, or give the URL without a database"));
     }
-    to.check(&parts, settings.replace)?;
+    let into_files = matches!(to, Destination::Files(_));
+    let mut opened = Vec::new();
+    for (part, n) in parts.iter().zip(&chosen) {
+        let archive = match !into_files && is_archive(run, *n) {
+            true => Some(Opened::of(run, *n, &open, settings)?),
+            false => None,
+        };
+        opened.push((*part, archive));
+    }
+    to.check(&opened, settings)?;
     let mut bytes = 0;
-    read_parts(run, &chosen, &open, settings, |part, input| {
+    let mut others = Vec::new();
+    for ((part, archive), n) in opened.iter().zip(&chosen) {
+        match (archive, &to) {
+            (Some(o), Destination::Database(engine, _)) => {
+                engine.load(part, &o.archive)?;
+                bytes += o.read.load(Relaxed);
+            }
+            _ => others.push(*n),
+        }
+    }
+    read_parts(run, &others, &open, settings, |part, input| {
         let mut input = Counted {
             inner: input,
             ctx,
@@ -906,15 +1035,20 @@ pub fn restore(settings: &Settings, ctx: &Ctx) -> Result<Restored> {
 /// Restores a dump that need not have been made by drain.
 fn restore_file(path: &Path, settings: &Settings, ctx: &Ctx) -> Result<Restored> {
     let file = File::open(path).context(path.display())?;
-    let mut input = decode(file, &Keys::from(settings)?)?;
+    let keys = Keys::from(settings)?;
+    let mut input = decode(file, &keys)?;
     let start = input.fill_buf().map_err(broken)?;
+    if archive::is_archive(start) {
+        drop(input);
+        return restore_archive(path, &keys, settings, ctx);
+    }
     let (engine, format, ext) = match sniff(start) {
         Some(found) => found,
         None => (None, "sql", "sql"),
     };
     let to = Destination::new(settings, engine, ctx)?;
     let mut part = Part::new(None, format, ext);
-    to.check(&[&part], settings.replace)?;
+    to.check(&[(&part, None)], settings)?;
     let mut input = Counted {
         inner: input,
         ctx,
@@ -925,6 +1059,49 @@ fn restore_file(path: &Path, settings: &Settings, ctx: &Ctx) -> Result<Restored>
     part.size = input.size;
     Ok(Restored {
         bytes: input.size,
+        parts: vec![part],
+        elapsed: ctx.elapsed(),
+    })
+}
+
+/// Opens an archive in a local file.
+fn open_archive(path: &Path, keys: &Keys, settings: &Settings) -> Result<Opened> {
+    let file = File::open(path).context(path.display())?;
+    let mut start = [0; 4];
+    let outer = (&file).read_exact(&mut start).is_ok()
+        && (start == *b"\x28\xb5\x2f\xfd" || start[..2] == [0x1f, 0x8b]);
+    let opened = match outer {
+        false => Opened::new(Arc::new(Local::new(file)?), keys, None),
+        // Somebody has compressed it once more.
+        true => {
+            let temp = TempDir::new(settings.temp_dir.as_deref())?;
+            let inside = temp.join("archive");
+            let mut input = decode(File::open(path)?, keys)?;
+            io::copy(&mut input, &mut sys::private_file(&inside)?).map_err(broken)?;
+            let local = Local::new(File::open(inside)?)?;
+            Opened::new(Arc::new(local), keys, Some(temp))
+        }
+    };
+    opened.map_err(|e| e.context(path.display()))
+}
+
+fn restore_archive(path: &Path, keys: &Keys, settings: &Settings, ctx: &Ctx) -> Result<Restored> {
+    let to = Destination::new(settings, Some("postgres"), ctx)?;
+    let Destination::Database(engine, _) = &to else {
+        let e = err!(Usage, "{} is an archive in a file already", path.display());
+        return Err(e.with_hint("drain export writes it as SQL"));
+    };
+    let mut part = Part::new(None, "drain", "drain");
+    let opened = open_archive(path, keys, settings)?;
+    let read = opened.read.clone();
+    let parts = [(&part, Some(opened))];
+    to.check(&parts, settings)?;
+    if let (_, Some(opened)) = &parts[0] {
+        engine.load(&part, &opened.archive)?;
+    }
+    part.size = fs::metadata(path)?.len();
+    Ok(Restored {
+        bytes: read.load(Relaxed),
         parts: vec![part],
         elapsed: ctx.elapsed(),
     })
@@ -972,7 +1149,7 @@ pub fn dump(settings: &Settings, out: &mut dyn Write, ctx: &Ctx) -> Result<u64> 
         return Err(e.with_hint("name the database in the URL"));
     };
     let sealer = Sealer::from(settings)?;
-    let compress = settings.compress.unwrap_or(Compress::None);
+    let compress = around(&part.format, settings.compress.unwrap_or(Compress::None));
     let (threads, long) = (settings.compress_threads, settings.compress_long);
     let inner = Encoder::new(out, sealer.as_ref(), compress, threads, long)?;
     let mut counted = Counted {
@@ -989,39 +1166,175 @@ pub fn dump(settings: &Settings, out: &mut dyn Write, ctx: &Ctx) -> Result<u64> 
 /// settings do.
 pub fn dump_file(settings: &Settings, path: &Path, ctx: &Ctx) -> Result<u64> {
     let mut settings = settings.clone();
-    let name = path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_ascii_lowercase();
+    let (name, by_name) = by_name(path);
+    if settings.format.is_none() {
+        for format in ["sql", "drain"] {
+            if name.ends_with(&format!(".{format}")) {
+                settings.format = Some(format.into());
+            }
+        }
+    }
+    if settings.format.as_deref() == Some("drain") {
+        if by_name != Compress::None {
+            let e = err!(
+                Usage,
+                "an archive of the format drain is compressed by itself"
+            );
+            return Err(e.with_hint("end the name of the file with .drain"));
+        }
+    } else {
+        settings.compress.get_or_insert(by_name);
+    }
+    write_file(path, settings.replace, |file| dump(&settings, file, ctx))
+}
+
+/// How a file with this name is compressed, and the name without that.
+fn by_name(path: &Path) -> (String, Compress) {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let name = name.to_ascii_lowercase();
     let name = name.strip_suffix(seal::SUFFIX).unwrap_or(&name);
-    let (name, by_name) = match name.rsplit_once('.') {
+    let (name, compress) = match name.rsplit_once('.') {
         Some((name, "zst")) => (name, Compress::Zstd(3)),
         Some((name, "gz")) => (name, Compress::Gzip(6)),
         _ => (name, Compress::None),
     };
-    settings.compress.get_or_insert(by_name);
-    if settings.format.is_none() && name.ends_with(".sql") {
-        settings.format = Some("sql".into());
-    }
-    if path.exists() && !settings.replace {
+    (name.into(), compress)
+}
+
+fn write_file<T>(
+    path: &Path,
+    replace: bool,
+    work: impl FnOnce(&mut File) -> Result<T>,
+) -> Result<T> {
+    if path.exists() && !replace {
         let e = err!(Conflict, "{} exists", path.display());
         return Err(e.with_hint("--replace writes over it"));
     }
     // Next to it first, so that there is never half a dump with that name.
+    let (name, _) = by_name(path);
     let partial = path.with_file_name(format!(".{name}.{}.partial", std::process::id()));
     let result = sys::private_file(&partial).and_then(|mut file| {
-        let size = dump(&settings, &mut file, ctx)?;
+        let result = work(&mut file)?;
         file.sync_all()?;
-        Ok(size)
+        Ok(result)
     });
-    match result.and_then(|size| Ok(fs::rename(&partial, path).map(|()| size)?)) {
-        Ok(size) => Ok(size),
+    match result.and_then(|result| Ok(fs::rename(&partial, path).map(|()| result)?)) {
+        Ok(result) => Ok(result),
         Err(e) => {
             let _ = fs::remove_file(&partial);
             Err(e)
         }
     }
+}
+
+/// What [`export`](crate::export) has done.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Exported {
+    /// The file. `None` if it went elsewhere.
+    pub file: Option<PathBuf>,
+    pub tables: usize,
+    pub rows: u64,
+    /// Bytes of the SQL.
+    pub bytes: u64,
+    /// Bytes of the archive that were read for it.
+    pub read: u64,
+    pub elapsed: Duration,
+}
+
+/// The archive `from`: a file, or a backup at a place.
+fn archive_of(settings: &Settings, ctx: &Ctx) -> Result<Opened> {
+    let Some(from) = &settings.from else {
+        bail!(Usage, "say which archive: from");
+    };
+    let from = from.expose();
+    let none = || {
+        let e = err!(Usage, "{from} is no archive of the format drain");
+        e.with_hint("drain backup … --format drain makes one")
+    };
+    let path = Path::new(from);
+    if path.is_file() {
+        let keys = Keys::from(settings)?;
+        let mut input = decode(File::open(path).context(from)?, &keys).context(from)?;
+        if !archive::is_archive(input.fill_buf().map_err(broken)?) {
+            return Err(none());
+        }
+        return open_archive(path, &keys, settings);
+    }
+    if Source::parse(from)?.is_some() {
+        return Err(none());
+    }
+    let (url, wanted) = split_wanted(from);
+    let open = Open::new(&url, false, settings, ctx)?;
+    let wanted = wanted.as_deref().or(settings.name.as_deref());
+    let run = open.catalog.find(wanted, &url)?;
+    let fits = |n: &usize| {
+        let of = run.parts[*n].database.as_ref();
+        let all = settings.databases.is_empty();
+        is_archive(run, *n) && (all || of.is_some_and(|db| settings.databases.contains(db)))
+    };
+    let parts: Vec<usize> = (0..run.parts.len()).filter(fits).collect();
+    match parts[..] {
+        [n] => Opened::of(run, n, &open, settings),
+        [] => Err(none()),
+        _ => {
+            let names = parts
+                .iter()
+                .filter_map(|n| run.parts[*n].database.as_deref());
+            let names: Vec<&str> = names.collect();
+            let e = err!(
+                Usage,
+                "{} has the databases {}",
+                run.label(),
+                names.join(", ")
+            );
+            Err(e.with_hint("choose one with --database"))
+        }
+    }
+}
+
+/// Writes an archive as SQL to `out`.
+pub fn export(settings: &Settings, out: &mut dyn Write, ctx: &Ctx) -> Result<Exported> {
+    if settings.schema_only && settings.data_only {
+        bail!(Usage, "schema-only and data-only together are nothing");
+    }
+    let opened = archive_of(settings, ctx)?;
+    let quiet = Ctx::new(Default::default(), Default::default(), None);
+    let mut out = Counted {
+        inner: BufWriter::with_capacity(256 << 10, out),
+        // The rows are counted already.
+        ctx: &quiet,
+        size: 0,
+    };
+    let written = archive::export::write(&opened.archive, settings, &mut out, ctx)?;
+    out.flush()?;
+    Ok(Exported {
+        file: None,
+        tables: written.tables,
+        rows: written.rows,
+        bytes: out.size,
+        read: opened.read.load(Relaxed),
+        elapsed: ctx.elapsed(),
+    })
+}
+
+pub fn export_file(settings: &Settings, path: &Path, ctx: &Ctx) -> Result<Exported> {
+    let (_, by_name) = by_name(path);
+    let compress = settings.compress.unwrap_or(by_name);
+    let sealer = Sealer::from(settings)?;
+    // A password may only be for the archive.
+    let sealer = sealer.filter(|_| path.to_string_lossy().ends_with(seal::SUFFIX));
+    let (threads, long) = (settings.compress_threads, settings.compress_long);
+    let exported = write_file(path, settings.replace, |file| {
+        let mut out = Encoder::new(file, sealer.as_ref(), compress, threads, long)?;
+        let exported = export(settings, &mut out, ctx)?;
+        out.into_inner()?.flush()?;
+        Ok(exported)
+    })?;
+    Ok(Exported {
+        file: Some(path.into()),
+        ..exported
+    })
 }
 
 pub fn check(settings: &Settings, ctx: &Ctx) -> Result<Check> {

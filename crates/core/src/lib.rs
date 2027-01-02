@@ -48,7 +48,7 @@ pub use code::{Code, Limit, Orm};
 pub use dsync;
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Cancel, Event, Events};
-pub use jobs::{Backup, Check, Pruned, Restored, Stored, Verified};
+pub use jobs::{Backup, Check, Exported, Pruned, Restored, Stored, Verified};
 pub use schema::jobs::{Diff, Init};
 pub use schema::{Change, Schema};
 pub use seal::KeyPair;
@@ -217,6 +217,30 @@ pub async fn dump_async(settings: &Settings, path: impl AsRef<Path>) -> Result<u
 /// Like [`dump`], but writes to anything.
 pub fn dump_to(settings: &Settings, mut out: impl std::io::Write + Send + 'static) -> Result<u64> {
     run(settings, move |s, ctx| jobs::dump(s, &mut out, ctx))
+}
+
+/// Writes an archive of the format `drain` as SQL, which `psql` restores without drain.
+///
+/// `from` is a file, or a place with a backup, as for [`restore`]. [`Settings::tables`],
+/// [`Settings::columns`], [`Settings::schema_only`] and [`Settings::data_only`] choose a
+/// part, and then only that is read.
+pub fn export(settings: &Settings, path: impl AsRef<Path>) -> Result<Exported> {
+    let path = path.as_ref().to_path_buf();
+    run(settings, move |s, ctx| jobs::export_file(s, &path, ctx))
+}
+
+/// Like [`export`], for async code.
+pub async fn export_async(settings: &Settings, path: impl AsRef<Path>) -> Result<Exported> {
+    let path = path.as_ref().to_path_buf();
+    run_async(settings, move |s, ctx| jobs::export_file(s, &path, ctx)).await
+}
+
+/// Like [`export`], but writes to anything.
+pub fn export_to(
+    settings: &Settings,
+    mut out: impl std::io::Write + Send + 'static,
+) -> Result<Exported> {
+    run(settings, move |s, ctx| jobs::export(s, &mut out, ctx))
 }
 
 /// Reads a schema and changes nothing: that of the database `from`, or of a file such as
