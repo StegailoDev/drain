@@ -476,6 +476,7 @@ dependencies = [
  "libc",
  "libsqlite3-sys",
  "lzma-rs",
+ "ring",
  "rustls",
  "rustls-native-certs",
  "serde_json",

@@ -19,6 +19,7 @@
 //! The functions have `_async` twins that work in any runtime: the work is done by
 //! threads of its own. Dropping its future stops the work.
 
+mod archive;
 mod catalog;
 mod chunk;
 mod code;
