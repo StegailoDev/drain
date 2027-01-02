@@ -372,11 +372,54 @@ pub fn default(sql: &str, ty: &Type) -> Option<Value> {
         _ => None,
     };
     let empty = ty.is_list() && sql == format!("ARRAY[]::{own}");
+    let value = value.or_else(|| constant_list(&list, ty).map(Value::Text));
     match value {
         Some(value) => Some(settle(value, ty)),
         None if empty => Some(Value::EmptyList),
         None => Some(Value::Sql(sql)),
     }
+}
+
+/// `ARRAY['a'::text, 'b'::text]` as the text `{a,b}`, which it is too.
+fn constant_list(list: &[Token], ty: &Type) -> Option<String> {
+    let Type::List(of) = ty else {
+        return None;
+    };
+    let [array, open, inner @ .., close] = list else {
+        return None;
+    };
+    if array.text != "ARRAY" || open.text != "[" || close.text != "]" || inner.is_empty() {
+        return None;
+    }
+    let item = |part: &[Token]| {
+        let (value, cast) = part.split_first()?;
+        let cast = match cast {
+            [] => None,
+            [colons, cast @ ..] if colons.text == "::" => {
+                let words: Vec<&str> = cast.iter().map(|t| t.text).collect();
+                Some(words.join(" ").replace(" . ", "."))
+            }
+            _ => return None,
+        };
+        let own = type_name(of);
+        match value.kind {
+            Kind::Number if cast.is_none() && of.is_number() => Some(value.text.to_string()),
+            Kind::Text if cast.as_ref().is_none_or(|c| *c == own) => {
+                let text = value_of(value.text)?;
+                let odd = |c: char| c.is_whitespace() || "{},\"\\".contains(c);
+                match text.is_empty() || text.contains(odd) || text.eq_ignore_ascii_case("null") {
+                    true => Some(format!(
+                        "\"{}\"",
+                        text.replace('\\', "\\\\").replace('"', "\\\"")
+                    )),
+                    false => Some(text),
+                }
+            }
+            _ => None,
+        }
+    };
+    let items: Option<Vec<String>> = inner.split(|t| t.text == ",").map(item).collect();
+    items.map(|items| format!("{{{}}}", items.join(",")))
 }
 
 /// One form for values that are the same for a column of this type.
@@ -461,15 +504,11 @@ pub fn unprefixed(query: &str) -> String {
 /// The type of PostgreSQL that is called so in its catalog, with what `format_type` has
 /// in brackets.
 pub fn catalog_type(name: &str, args: Option<&str>) -> Type {
-    let number = args.and_then(|a| a.parse().ok());
-    let time = |zone| Type::Time {
-        precision: number,
-        zone,
-    };
-    let timestamp = |zone| Type::Timestamp {
-        precision: number,
-        zone,
-    };
+    let number: Option<u32> = args.and_then(|a| a.parse().ok());
+    // Microseconds are what they have without a number too.
+    let precision = number.filter(|n| *n != 6);
+    let time = |zone| Type::Time { precision, zone };
+    let timestamp = |zone| Type::Timestamp { precision, zone };
     match name {
         "bool" => Type::Bool,
         "int2" => Type::SmallInt,
@@ -658,7 +697,17 @@ mod tests {
             ("true", Type::Bool, Some(Value::Bool(true))),
             ("'{}'::text[]", strings.clone(), Some(Value::EmptyList)),
             ("ARRAY[]::text[]", strings.clone(), Some(Value::EmptyList)),
-            ("'{a,b}'::text[]", strings, text("{a,b}")),
+            ("'{a,b}'::text[]", strings.clone(), text("{a,b}")),
+            (
+                "ARRAY['a'::text, 'b c'::text]",
+                strings.clone(),
+                text("{a,\"b c\"}"),
+            ),
+            (
+                "ARRAY[lower('A'::text)]",
+                strings,
+                sql("ARRAY[lower('A'::text)]"),
+            ),
             ("'{}'::jsonb", Type::Jsonb, text("{}")),
             ("CURRENT_TIMESTAMP", Type::TIMESTAMPTZ, Some(Value::Now)),
             (

@@ -1,6 +1,8 @@
 //! Results as JSON, for the command and the C library. Fields are only ever added.
 
 use crate::catalog::{Part, Run};
+use crate::code::Limit;
+use crate::code::jobs::Generated;
 use crate::jobs::{Backup, Check, Pruned, Restored, Verified};
 use crate::schema::Change;
 use crate::schema::jobs::{Diff, Init};
@@ -129,6 +131,33 @@ impl Diff {
             "from": { "source": self.from, "fingerprint": self.fingerprints[0] },
             "to": { "source": self.to, "fingerprint": self.fingerprints[1] },
             "changes": self.changes.iter().map(Change::as_json).collect::<Vec<_>>(),
+        })
+        .to_string()
+    }
+}
+
+impl Limit {
+    fn as_json(&self) -> Value {
+        json!({
+            "kind": self.kind,
+            "table": self.table,
+            "name": self.name,
+            "message": self.message,
+        })
+    }
+}
+
+impl Generated {
+    pub fn to_json(&self) -> String {
+        let text = self.file.is_none();
+        json!({
+            "orm": self.code.orm.as_str(),
+            "file": self.file.as_ref().map(|f| f.to_string_lossy()),
+            "text": text.then_some(&self.code.text),
+            "changed": self.changed,
+            "queries": self.queries.as_ref().map(|f| f.to_string_lossy()),
+            "queries_text": self.code.queries.as_ref().filter(|_| text),
+            "limits": self.code.limits.iter().map(Limit::as_json).collect::<Vec<_>>(),
         })
         .to_string()
     }

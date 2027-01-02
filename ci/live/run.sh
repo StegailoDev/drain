@@ -7,6 +7,7 @@ pids=""
 name() { echo "$1" | tr / _; }
 for t in ${*:-postgres:9.6 postgres:13 postgres:16 postgres:18 postgres:19 \
   schema:9.6 schema:13 schema:16 schema:18 schema:19 \
+  generate:drizzle generate:prisma generate:sqlalchemy generate:gorm generate:sqlx \
   mysql:mysql:5.7 mysql:mysql:8.0 mysql:mysql:8.4 mysql:mysql:9 mysql:mariadb:10.6 mysql:mariadb:11.8 mysql:mariadb:12 \
   mongodb:4.4 mongodb:7 mongodb:8 mongodb:9 redis:redis:6 redis:redis:7 redis:redis:8 redis:valkey/valkey:8 redis:valkey/valkey:9}; do
   (sh "ci/live/${t%%:*}.sh" "${t#*:}" >"$log/$(name "$t")" 2>&1; echo $? >"$log/$(name "$t").code") &

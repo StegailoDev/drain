@@ -11,7 +11,7 @@ mod drn;
 mod fingerprint;
 pub(crate) mod jobs;
 mod model;
-mod sql;
+pub(crate) mod sql;
 pub(crate) mod text;
 
 pub use diff::Change;

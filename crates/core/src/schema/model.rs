@@ -524,6 +524,20 @@ pub(crate) fn default_name(table: &str, columns: &[impl AsRef<str>], suffix: &st
     }
 }
 
+impl Auto {
+    /// One with a sequence that is called and counts as PostgreSQL has it by itself.
+    pub(crate) fn usual(kind: AutoKind, table: &Name, column: &str) -> Self {
+        Self {
+            kind,
+            sequence: Name::new(
+                table.schema.clone(),
+                default_name(&table.name, &[column], "seq"),
+            ),
+            options: SequenceOptions::default(),
+        }
+    }
+}
+
 impl ForeignKey {
     pub(crate) fn usual_name(&self, table: &str) -> String {
         default_name(table, &self.columns, "fkey")

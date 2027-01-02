@@ -21,6 +21,7 @@
 
 mod catalog;
 mod chunk;
+mod code;
 mod codec;
 mod engine;
 mod error;
@@ -41,6 +42,8 @@ mod tools;
 mod tunnel;
 
 pub use catalog::{Part, Run, StoredFile};
+pub use code::jobs::Generated;
+pub use code::{Code, Limit, Orm};
 pub use dsync;
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Cancel, Event, Events};
@@ -247,4 +250,19 @@ pub fn diff(settings: &Settings) -> Result<Diff> {
 /// Like [`diff`], for async code.
 pub async fn diff_async(settings: &Settings) -> Result<Diff> {
     run_async(settings, schema::jobs::diff).await
+}
+
+/// Writes code for [`Settings::orm`] into the file [`Settings::out`], from the schema of
+/// the database `from`, or of a file. What the code cannot say is told as
+/// [`Event::Warning`], and is in [`Code::limits`].
+///
+/// With [`Settings::check`], it writes nothing: see [`Generated::changed`]. A file that
+/// was not made so is an error, unless [`Settings::replace`] is set.
+pub fn generate(settings: &Settings) -> Result<Generated> {
+    run(settings, code::jobs::generate)
+}
+
+/// Like [`generate`], for async code.
+pub async fn generate_async(settings: &Settings) -> Result<Generated> {
+    run_async(settings, code::jobs::generate).await
 }

@@ -89,6 +89,24 @@ ALTER TABLE app.items ADD CONSTRAINT late CHECK (amount < 100) NOT VALID;
 ALTER TABLE app.items ALTER COLUMN name SET STORAGE EXTERNAL, ALTER COLUMN owner SET STATISTICS 500, ALTER COLUMN owner SET (n_distinct = 5);
 CREATE SEQUENCE app.lines_seq OWNED BY app.items.number;
 
+-- Two that need each other, one that has at most one of the other, and names that are
+-- words elsewhere.
+CREATE TABLE teams (id serial PRIMARY KEY, name text NOT NULL, lead bigint NOT NULL REFERENCES users ON DELETE RESTRICT);
+ALTER TABLE users ADD team_id integer REFERENCES teams ON DELETE SET NULL;
+CREATE TABLE profiles (
+  user_id bigint PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+  type text NOT NULL, class text DEFAULT 'a:b', "HTML" text, metadata jsonb, "2fa" boolean DEFAULT false,
+  big bigint NOT NULL DEFAULT 9007199254740993,
+  about text DEFAULT E'it''s\n"\\`${x}%' CHECK (about NOT LIKE '%``%' AND about <> ':x;y')
+);
+COMMENT ON COLUMN profiles.about IS E'Two lines; of\n`text` with "quotes": */';
+CREATE TABLE categories (
+  id integer CONSTRAINT category_key PRIMARY KEY,
+  parent_id integer CONSTRAINT to_parent REFERENCES categories,
+  code varchar(9) CONSTRAINT one_code UNIQUE,
+  CONSTRAINT "odd; name" UNIQUE (parent_id, code)
+);
+
 CREATE TABLE "odd one"."My Table" (
   "select" integer NOT NULL,
   "a ""b" integer NOT NULL,

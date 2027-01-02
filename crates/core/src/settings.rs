@@ -167,8 +167,8 @@ pub struct Settings {
     pub dry_run: bool,
     /// The file for a schema or for code, or `-` for none.
     pub out: Option<PathBuf>,
-    /// What code is made for, such as `drizzle`.
-    pub orm: Option<String>,
+    /// What code is made for.
+    pub orm: Option<crate::Orm>,
     /// Write nothing, and tell whether the file for the code is up to date.
     pub check: bool,
     /// How to reach the places.
@@ -400,7 +400,7 @@ impl Settings {
             "replace" => self.replace = flag(value)?,
             "dry-run" => self.dry_run = flag(value)?,
             "out" => self.out = Some(value.into()),
-            "orm" => self.orm = Some(value.into()),
+            "orm" => self.orm = Some(value.parse()?),
             "check" => self.check = flag(value)?,
             "s3-access-key" | "s3-secret-key" | "s3-session-token" => {
                 self.place.set(name, secret(value)?.expose())?

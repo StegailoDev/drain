@@ -3,7 +3,7 @@
 
 use crate::Failure;
 use crate::update::Update;
-use drain::{Backup, Check, Diff, Event, Init, Pruned, Restored, Run, Tool, Verified};
+use drain::{Backup, Check, Diff, Event, Generated, Init, Pruned, Restored, Run, Tool, Verified};
 use serde_json::json;
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Write};
@@ -306,6 +306,27 @@ impl Ui {
                         let _ = writeln!(text, "{}", paint_result(color, line.trim_end()));
                     }
                 }
+            }
+            text
+        });
+    }
+
+    pub fn generated(&self, g: &Generated, check: bool) {
+        let Some(file) = &g.file else {
+            return match self.output.json {
+                true => self.result("generate", &g.to_json(), String::new),
+                false => print_line(g.code.text.trim_end()),
+            };
+        };
+        self.result("generate", &g.to_json(), || {
+            let file = file.display();
+            let mut text = match (g.changed, check) {
+                (true, true) => format!("{file} is out of date: run it again without --check"),
+                (true, false) => format!("{file} is written, for {}", g.code.orm),
+                (false, _) => format!("{file} is up to date"),
+            };
+            if let Some(queries) = &g.queries {
+                let _ = write!(text, "\n{} is yours to change", queries.display());
             }
             text
         });

@@ -53,8 +53,8 @@ fn main() -> ExitCode {
 }
 
 const COMMANDS: &[&str] = &[
-    "check", "backup", "list", "restore", "verify", "prune", "dump", "init", "diff", "tools",
-    "keygen", "update", "guide",
+    "check", "backup", "list", "restore", "verify", "prune", "dump", "init", "diff", "generate",
+    "tools", "keygen", "update", "guide",
 ];
 
 /// Two things were compared, and they are not the same.
@@ -177,8 +177,10 @@ fn read(command: &str, args: &[String], json: bool) -> Result<Input> {
             .map_err(|e| usage(format!("cannot read --config {file}: {e}"), ""))?;
         // Only some commands need the database, whose password may be elsewhere.
         let needed = |line: &&str| {
-            matches!(command, "check" | "backup" | "dump" | "init" | "diff")
-                || line.split_whitespace().next() != Some("from")
+            matches!(
+                command,
+                "check" | "backup" | "dump" | "init" | "diff" | "generate"
+            ) || line.split_whitespace().next() != Some("from")
         };
         // Lines stay where they are, for messages.
         let lines = text
@@ -353,6 +355,17 @@ fn perform(command: &str, mut s: Settings, places: &[&str], ui: &ui::Ui) -> Resu
             let diff = drain::diff(&s)?;
             ui.compared(&diff);
             return Ok(ExitCode::from(if diff.is_same() { 0 } else { DIFFERENT }));
+        }
+        "generate" => {
+            too_many(1, "drain generate SOURCE --orm NAME --out FILE")?;
+            if let Some(from) = places.first() {
+                s.set("from", from)?;
+            }
+            let check = s.check;
+            let generated = drain::generate(&s)?;
+            ui.generated(&generated, check);
+            let late = check && generated.changed;
+            return Ok(ExitCode::from(if late { DIFFERENT } else { 0 }));
         }
         "tools" => {
             ui.tools(&match places {
