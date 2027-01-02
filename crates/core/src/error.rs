@@ -29,6 +29,8 @@ pub enum ErrorKind {
     Busy,
     /// Contents do not match their checksum.
     Corrupt,
+    /// A file with a schema is not written as it has to be.
+    Syntax,
     DiskFull,
     /// Stopped by the caller, or by the time limit.
     Cancelled,
@@ -36,7 +38,7 @@ pub enum ErrorKind {
     Other,
 }
 
-const KINDS: [(ErrorKind, &str); 14] = [
+const KINDS: [(ErrorKind, &str); 15] = [
     (ErrorKind::Usage, "usage"),
     (ErrorKind::NotFound, "not_found"),
     (ErrorKind::PermissionDenied, "permission_denied"),
@@ -48,6 +50,7 @@ const KINDS: [(ErrorKind, &str); 14] = [
     (ErrorKind::Conflict, "conflict"),
     (ErrorKind::Busy, "busy"),
     (ErrorKind::Corrupt, "corrupt"),
+    (ErrorKind::Syntax, "syntax"),
     (ErrorKind::DiskFull, "disk_full"),
     (ErrorKind::Cancelled, "cancelled"),
     (ErrorKind::Other, "other"),

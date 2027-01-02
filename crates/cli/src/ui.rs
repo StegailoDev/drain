@@ -3,7 +3,7 @@
 
 use crate::Failure;
 use crate::update::Update;
-use drain::{Backup, Check, Event, Pruned, Restored, Run, Tool, Verified};
+use drain::{Backup, Check, Diff, Event, Init, Pruned, Restored, Run, Tool, Verified};
 use serde_json::json;
 use std::fmt::Write as _;
 use std::io::{IsTerminal, Write};
@@ -271,6 +271,46 @@ impl Ui {
         }
     }
 
+    pub fn initialized(&self, i: &Init) {
+        let Some(file) = &i.file else {
+            // Somebody wants to read it, or to pass it on.
+            return match self.output.json {
+                true => self.result("init", &i.to_json(), String::new),
+                false => print_line(i.schema.to_text().trim_end()),
+            };
+        };
+        self.result("init", &i.to_json(), || {
+            let tables = i.schema.tables.len();
+            let s = if tables == 1 { "" } else { "s" };
+            format!("{}: {tables} table{s}", file.display())
+        });
+    }
+
+    /// Lines as in a patch: what has to go, and what has to come.
+    pub fn compared(&self, d: &Diff) {
+        self.result("diff", &d.to_json(), || {
+            if d.is_same() {
+                return format!("the same schema, {}", &d.fingerprints[0][..16]);
+            }
+            let mut text = String::new();
+            let mut table = None;
+            for c in &d.changes {
+                if c.table.is_some() && c.table != table {
+                    let _ = writeln!(text, " {}", c.table.as_deref().unwrap_or_default());
+                }
+                table = c.table.clone();
+                let indent = if table.is_some() { "  " } else { "" };
+                for (sign, color, side) in [("-", RED, &c.before), ("+", GREEN, &c.after)] {
+                    for line in side.iter().flat_map(|s| s.lines()) {
+                        let line = format!("{sign}{indent}{line}");
+                        let _ = writeln!(text, "{}", paint_result(color, line.trim_end()));
+                    }
+                }
+            }
+            text
+        });
+    }
+
     pub fn updated(&self, u: &Update) {
         let (from, to, path) = (u.from, &u.to, u.path.display().to_string());
         let json = json!({ "installed": from, "version": to, "updated": u.updated, "path": path });
@@ -375,6 +415,7 @@ fn time(t: Duration) -> String {
 }
 
 const RED: u8 = 31;
+const GREEN: u8 = 32;
 const YELLOW: u8 = 33;
 const CYAN: u8 = 36;
 
@@ -383,6 +424,15 @@ fn paint(color: u8, text: &str) -> String {
     let wanted = std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
     match wanted && knows_sequences() {
         true => format!("\x1b[1;{color}m{text}\x1b[0m"),
+        false => text.into(),
+    }
+}
+
+/// The same for stdout.
+fn paint_result(color: u8, text: &str) -> String {
+    let wanted = std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
+    match wanted && std::io::stdout().is_terminal() && knows_sequences() {
+        true => format!("\x1b[{color}m{text}\x1b[0m"),
         false => text.into(),
     }
 }

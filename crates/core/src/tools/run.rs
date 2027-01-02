@@ -179,6 +179,41 @@ impl<'a> Cmd<'a> {
         self.finish(running, copied)
     }
 
+    /// Runs it, lets it read `input`, and returns what it prints.
+    pub fn answer(&self, input: &str) -> Result<String> {
+        let mut running = self.spawn(Stdio::piped())?;
+        let (stdin, stdout) = {
+            let mut child = running.child();
+            (child.stdin.take(), child.stdout.take())
+        };
+        let ctx = self.ctx.clone();
+        let said = sys::thread("drain-out", move || {
+            let mut said = Vec::new();
+            match stdout {
+                Some(mut stdout) => {
+                    copy(&mut stdout, &mut Counting(&mut said, &ctx)).map(|()| said)
+                }
+                None => Ok(said),
+            }
+        })?;
+        if let Some(mut stdin) = stdin {
+            // If it does not read all of it, it says itself why.
+            let _ = copy(&mut input.as_bytes(), &mut stdin);
+        }
+        let said = said
+            .join()
+            .unwrap_or_else(|_| Err(Failed::Read(err!(Other, "internal error"))));
+        let (said, copied) = match said {
+            Ok(said) => (said, Ok(())),
+            Err(e) => {
+                running.kill();
+                (Vec::new(), Err(e))
+            }
+        };
+        self.finish(running, copied)?;
+        Ok(String::from_utf8_lossy(&said).into_owned())
+    }
+
     /// Runs it, and lets it read `input`.
     pub fn read_from(&self, input: &mut dyn Read) -> Result<()> {
         let mut running = self.spawn(Stdio::piped())?;
@@ -333,6 +368,21 @@ fn copy(from: &mut dyn Read, to: &mut dyn Write) -> std::result::Result<(), Fail
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => return Err(Failed::Read(crate::codec::broken(e))),
         }
+    }
+}
+
+/// Tells about the progress.
+struct Counting<'a>(&'a mut Vec<u8>, &'a Ctx);
+
+impl Write for Counting<'_> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        self.0.extend_from_slice(data);
+        self.1.advance(data.len()).map_err(Error::into_io)?;
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 

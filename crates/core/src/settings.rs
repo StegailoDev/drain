@@ -165,6 +165,12 @@ pub struct Settings {
     pub replace: bool,
     /// Only tell what would be removed.
     pub dry_run: bool,
+    /// The file for a schema or for code, or `-` for none.
+    pub out: Option<PathBuf>,
+    /// What code is made for, such as `drizzle`.
+    pub orm: Option<String>,
+    /// Write nothing, and tell whether the file for the code is up to date.
+    pub check: bool,
     /// How to reach the places.
     pub place: dsync::Config,
     pub events: Events,
@@ -206,6 +212,9 @@ impl Default for Settings {
             container: None,
             replace: false,
             dry_run: false,
+            out: None,
+            orm: None,
+            check: false,
             place,
             events: Events::default(),
             cancel: Cancel::default(),
@@ -252,6 +261,9 @@ pub const NAMES: &[(&str, ValueKind)] = &[
     ("container", ValueKind::One),
     ("replace", ValueKind::Switch),
     ("dry-run", ValueKind::Switch),
+    ("out", ValueKind::One),
+    ("orm", ValueKind::One),
+    ("check", ValueKind::Switch),
     // The rest goes to dsync.
     ("s3-endpoint", ValueKind::One),
     ("s3-region", ValueKind::One),
@@ -387,6 +399,9 @@ impl Settings {
             "container" => self.container = Some(value.into()),
             "replace" => self.replace = flag(value)?,
             "dry-run" => self.dry_run = flag(value)?,
+            "out" => self.out = Some(value.into()),
+            "orm" => self.orm = Some(value.into()),
+            "check" => self.check = flag(value)?,
             "s3-access-key" | "s3-secret-key" | "s3-session-token" => {
                 self.place.set(name, secret(value)?.expose())?
             }
@@ -405,7 +420,7 @@ impl Settings {
     }
 
     /// Finds settings that contradict each other, before anything is done.
-    pub(crate) fn check(&self) -> Result<()> {
+    pub(crate) fn agree(&self) -> Result<()> {
         if self.incremental {
             if let Compress::Gzip(_) = self.compression() {
                 bail!(
@@ -586,7 +601,7 @@ mod tests {
         ] {
             let mut s = Settings::default();
             s.read(text).unwrap();
-            assert!(s.check().is_err(), "{text}");
+            assert!(s.agree().is_err(), "{text}");
         }
     }
 

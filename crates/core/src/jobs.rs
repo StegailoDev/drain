@@ -254,7 +254,7 @@ impl<T: Read> Read for Counted<'_, T> {
 }
 
 pub fn backup(settings: &Settings, ctx: &Ctx) -> Result<Backup> {
-    settings.check()?;
+    settings.agree()?;
     if settings.dry_run {
         bail!(
             Usage,
@@ -959,7 +959,7 @@ fn sniff(start: &[u8]) -> Option<(Option<&'static str>, &'static str, &'static s
 
 /// Writes a single dump to `out`, compressed and encrypted as asked for.
 pub fn dump(settings: &Settings, out: &mut dyn Write, ctx: &Ctx) -> Result<u64> {
-    settings.check()?;
+    settings.agree()?;
     let source = source_of(settings)?;
     let engine = engine::open(&source, settings, false, ctx)?;
     let parts = engine.parts()?;
@@ -1025,7 +1025,7 @@ pub fn dump_file(settings: &Settings, path: &Path, ctx: &Ctx) -> Result<u64> {
 }
 
 pub fn check(settings: &Settings, ctx: &Ctx) -> Result<Check> {
-    settings.check()?;
+    settings.agree()?;
     Sealer::from(settings)?;
     let source = source_of(settings)?;
     let engine = engine::open(&source, settings, settings.incremental, ctx)?;

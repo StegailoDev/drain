@@ -10,6 +10,7 @@ mod sqlite;
 use crate::catalog::Part;
 use crate::error::{Result, bail};
 use crate::event::Ctx;
+use crate::schema::Schema;
 use crate::settings::{Settings, Tools};
 use crate::source::{Kind, Source};
 use std::fs;
@@ -30,8 +31,21 @@ pub struct Info {
     pub tool: Option<String>,
 }
 
+/// The schema of a database.
+#[derive(Debug, Default)]
+pub struct Found {
+    pub schema: Schema,
+    /// What is there, but neither in the model nor as SQL, such as `operator class x`.
+    pub left_out: Vec<String>,
+}
+
 pub trait Engine {
     fn info(&self) -> Result<Info>;
+
+    /// Reads the schema, and changes nothing.
+    fn schema(&self) -> Result<Found> {
+        bail!(Usage, "drain can read schemas of PostgreSQL only, so far")
+    }
 
     /// The dumps that a backup consists of.
     fn parts(&self) -> Result<Vec<Part>>;
@@ -70,7 +84,7 @@ pub fn open(
 
 /// Fails for settings that a kind of database cannot follow, rather than to leave
 /// something out silently.
-fn supports(kind: Kind, settings: &Settings, names: &[&str]) -> Result<()> {
+pub fn supports(kind: Kind, settings: &Settings, names: &[&str]) -> Result<()> {
     let s = settings;
     let given = [
         ("database", !s.databases.is_empty()),

@@ -2,6 +2,8 @@
 
 use crate::catalog::{Part, Run};
 use crate::jobs::{Backup, Check, Pruned, Restored, Verified};
+use crate::schema::Change;
+use crate::schema::jobs::{Diff, Init};
 use crate::tools::Tool;
 use serde_json::{Value, json};
 
@@ -88,6 +90,45 @@ impl Tool {
             "version": self.version,
             "path": self.path.to_string_lossy(),
             "own": self.own,
+        })
+        .to_string()
+    }
+}
+
+impl Init {
+    pub fn to_json(&self) -> String {
+        json!({
+            "file": self.file.as_ref().map(|f| f.to_string_lossy()),
+            "text": self.file.is_none().then(|| self.schema.to_text()),
+            "fingerprint": self.schema.fingerprint(),
+            "tables": self.schema.tables.len(),
+            "as_sql": self.as_sql,
+            "left_out": self.left_out,
+        })
+        .to_string()
+    }
+}
+
+impl Change {
+    fn as_json(&self) -> Value {
+        json!({
+            "change": self.what(),
+            "kind": self.kind,
+            "table": self.table,
+            "name": self.name,
+            "before": self.before,
+            "after": self.after,
+        })
+    }
+}
+
+impl Diff {
+    pub fn to_json(&self) -> String {
+        json!({
+            "same": self.is_same(),
+            "from": { "source": self.from, "fingerprint": self.fingerprints[0] },
+            "to": { "source": self.to, "fingerprint": self.fingerprints[1] },
+            "changes": self.changes.iter().map(Change::as_json).collect::<Vec<_>>(),
         })
         .to_string()
     }

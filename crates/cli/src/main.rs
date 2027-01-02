@@ -53,9 +53,12 @@ fn main() -> ExitCode {
 }
 
 const COMMANDS: &[&str] = &[
-    "check", "backup", "list", "restore", "verify", "prune", "dump", "tools", "keygen", "update",
-    "guide",
+    "check", "backup", "list", "restore", "verify", "prune", "dump", "init", "diff", "tools",
+    "keygen", "update", "guide",
 ];
+
+/// Two things were compared, and they are not the same.
+const DIFFERENT: u8 = 3;
 
 fn run(args: &[String], json: bool) -> Result<ExitCode> {
     let Some(command) = args.first() else {
@@ -174,7 +177,7 @@ fn read(command: &str, args: &[String], json: bool) -> Result<Input> {
             .map_err(|e| usage(format!("cannot read --config {file}: {e}"), ""))?;
         // Only some commands need the database, whose password may be elsewhere.
         let needed = |line: &&str| {
-            matches!(command, "check" | "backup" | "dump")
+            matches!(command, "check" | "backup" | "dump" | "init" | "diff")
                 || line.split_whitespace().next() != Some("from")
         };
         // Lines stay where they are, for messages.
@@ -322,6 +325,34 @@ fn perform(command: &str, mut s: Settings, places: &[&str], ui: &ui::Ui) -> Resu
                     ui.dumped(drain::dump_to(&s, std::io::stdout())?);
                 }
             }
+        }
+        "init" => {
+            too_many(2, "drain init DATABASE [FILE]")?;
+            if let Some(from) = places.first() {
+                s.set("from", from)?;
+            }
+            if let Some(file) = places.get(1) {
+                s.set("out", file)?;
+            }
+            ui.initialized(&drain::init(&s)?);
+        }
+        "diff" => {
+            too_many(2, "drain diff A B")?;
+            match places {
+                [from, to] => {
+                    s.set("from", from)?;
+                    to_all(&mut s, &[to])?;
+                }
+                _ => {
+                    return Err(usage(
+                        "diff needs two things to compare: databases, or files such as schema.drn",
+                        "drain diff A B",
+                    ));
+                }
+            }
+            let diff = drain::diff(&s)?;
+            ui.compared(&diff);
+            return Ok(ExitCode::from(if diff.is_same() { 0 } else { DIFFERENT }));
         }
         "tools" => {
             ui.tools(&match places {

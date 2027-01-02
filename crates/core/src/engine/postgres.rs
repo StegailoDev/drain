@@ -1,7 +1,9 @@
 //! PostgreSQL. The URL goes to its own programs almost as it is, so everything that
 //! libpq can do works: all kinds of TLS, several hosts, sockets, services, GSS.
 
-use super::{Engine, Info, choose, pack, supports};
+mod schema;
+
+use super::{Engine, Found, Info, choose, pack, supports};
 use crate::ErrorKind;
 use crate::catalog::Part;
 use crate::codec::broken;
@@ -245,6 +247,14 @@ impl Postgres {
             sql,
         ]);
         Ok(out.output()?.trim_end().to_string())
+    }
+
+    /// What a whole script prints.
+    fn ask(&self, script: &str) -> Result<String> {
+        let database = self.source.database.as_deref();
+        let cmd = self.command(&self.client, "psql", "--dbname", database);
+        cmd.args(["-X", "-A", "-t", "-q", "-w", "-f", "-"])
+            .answer(script)
     }
 
     fn server(&self) -> Result<&Version> {
@@ -621,6 +631,20 @@ impl Engine for Postgres {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    fn schema(&self) -> Result<Found> {
+        if self.source.database.is_none() {
+            bail!(Usage, "the URL names no database: {}", self.source);
+        }
+        let major = self.server()?.major();
+        let mut answer = self.ask(&schema::script(major))?;
+        if major < 10
+            && let Some(more) = schema::numbers(&answer)
+        {
+            answer += &self.ask(&more)?;
+        }
+        schema::read(&answer, major)
     }
 
     fn restore(&self, part: &Part, input: &mut dyn Read) -> Result<()> {

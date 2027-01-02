@@ -32,6 +32,7 @@ mod json;
 mod net;
 mod place;
 mod prune;
+pub mod schema;
 mod seal;
 mod settings;
 mod source;
@@ -44,6 +45,8 @@ pub use dsync;
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Cancel, Event, Events};
 pub use jobs::{Backup, Check, Pruned, Restored, Stored, Verified};
+pub use schema::jobs::{Diff, Init};
+pub use schema::{Change, Schema};
 pub use seal::KeyPair;
 #[cfg(feature = "crypto")]
 pub use seal::keygen;
@@ -210,4 +213,38 @@ pub async fn dump_async(settings: &Settings, path: impl AsRef<Path>) -> Result<u
 /// Like [`dump`], but writes to anything.
 pub fn dump_to(settings: &Settings, mut out: impl std::io::Write + Send + 'static) -> Result<u64> {
     run(settings, move |s, ctx| jobs::dump(s, &mut out, ctx))
+}
+
+/// Reads a schema and changes nothing: that of the database `from`, or of a file such as
+/// `schema.drn`. What it cannot hold is told as [`Event::Warning`].
+pub fn read_schema(settings: &Settings) -> Result<Schema> {
+    run(settings, schema::jobs::read)
+}
+
+/// Like [`read_schema`], for async code.
+pub async fn read_schema_async(settings: &Settings) -> Result<Schema> {
+    run_async(settings, schema::jobs::read).await
+}
+
+/// Writes the schema of the database `from` into the file [`Settings::out`], by default
+/// `schema.drn`. If there is one already, it is an error, unless [`Settings::replace`]
+/// is set.
+pub fn init(settings: &Settings) -> Result<Init> {
+    run(settings, schema::jobs::init)
+}
+
+/// Like [`init`], for async code.
+pub async fn init_async(settings: &Settings) -> Result<Init> {
+    run_async(settings, schema::jobs::init).await
+}
+
+/// Compares two schemas: what has to change to make `to` of `from`. Each is a database
+/// or a file.
+pub fn diff(settings: &Settings) -> Result<Diff> {
+    run(settings, schema::jobs::diff)
+}
+
+/// Like [`diff`], for async code.
+pub async fn diff_async(settings: &Settings) -> Result<Diff> {
+    run_async(settings, schema::jobs::diff).await
 }
