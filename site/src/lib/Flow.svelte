@@ -22,7 +22,7 @@
 </script>
 
 <figure>
-	<p class="all"><span>The whole migration: minutes for a small table, hours or days for terabytes</span></p>
+	<p class="all"><span>The whole migration: seconds for a small table, hours or days for terabytes</span></p>
 	<p class="pause" aria-hidden="true"><span style:left="24.6%">writes wait briefly</span><span style:left="87.8%">and again</span></p>
 	{#each LANES as [name, parts, kind] (name)}
 		<div class="lane">

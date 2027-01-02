@@ -1,6 +1,7 @@
 <script>
 	import { resolve } from '$app/paths';
 	import Builder from '#lib/Builder.svelte';
+	import Flow from '#lib/Flow.svelte';
 	import Install from '#lib/Install.svelte';
 	import Seo from '#lib/Seo.svelte';
 	import { AUTHOR, REPO, SITE } from '#lib/site.js';
@@ -135,6 +136,16 @@
 			With <code>sslmode</code> from <code>disable</code> to <code>verify-full</code>, client certificates, sockets
 			and several hosts. <a href={doc('databases')}>What to know about each database</a>
 		</p>
+	</section>
+
+	<section class="wrap change">
+		<h2>Change the database while it is in use</h2>
+		<p class="lead">
+			For PostgreSQL, drain does migrations, too: first a backup, then the new column next to the old one. The old
+			and the new release of your program work at the same time, and there is a way back.
+			<a href={doc('first-migration')}>Your first migration</a> shows it step by step, also if you have never done one.
+		</p>
+		<Flow />
 	</section>
 
 	<section class="wrap more">
@@ -320,6 +331,12 @@
 	}
 	.databases p {
 		color: var(--soft);
+	}
+	.change {
+		margin-top: clamp(72px, 10vw, 136px);
+	}
+	.change .lead {
+		margin-block: 12px 28px;
 	}
 	.more {
 		margin-top: clamp(72px, 10vw, 136px);

@@ -95,8 +95,8 @@
 				it is in use, and brings every row back if the change was wrong.
 			</p>
 			<p class="status">
-				<b>Up to 0.5, this is there</b>, and the <a href={resolve('/docs/[slug]', { slug: 'migrations' }) + '/'}>documentation</a>
-				tells how to use it. 0.6 and 0.7 are a plan: names may change, and there are no dates.
+				<b>Version 0.5 can do this.</b> <a href={resolve('/docs/[slug]', { slug: 'first-migration' }) + '/'}>Your first migration</a>
+				shows it with one example, step by step. 0.6 and 0.7 are a plan: names may change, and there are no dates.
 			</p>
 		</div>
 	</section>
@@ -121,7 +121,7 @@
 	</section>
 
 	<section aria-labelledby="versions">
-		<h2 id="versions">Six versions</h2>
+		<h2 id="versions">What is there, and what comes</h2>
 		<ol class="versions">
 			{#each data.versions as v (v.version)}
 				<li id={anchor(v.version)}>

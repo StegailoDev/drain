@@ -348,7 +348,7 @@ impl Ui {
                     (_, true, true) => "undone",
                     (_, true, false) => "the old form is back, next to the new one",
                     (_, false, true) => "done",
-                    (_, false, false) => "both forms are there",
+                    (_, false, false) => "the old and the new form are there",
                 };
                 let _ = write!(text, "{}: {what}", step.name);
                 if !step.dropped.is_empty() {
@@ -362,7 +362,7 @@ impl Ui {
             if let (Some(step), false) = (&m.waiting, dry_run) {
                 let _ = writeln!(
                     text,
-                    "{step} waits for drain finish, when no program needs the other form any more; drain rollback goes back"
+                    "{step} is half done, and may stay so. When no program uses the form that goes, run drain finish. To go back, run drain rollback"
                 );
             }
             if m.open > 0 && !dry_run {
@@ -401,9 +401,10 @@ impl Ui {
             );
             match r.is_same() {
                 true => {
+                    let s = if r.tables == 1 { "" } else { "s" };
                     let _ = write!(
                         text,
-                        "{rows} rows in {} tables are what they were",
+                        "compared {rows} rows in {} table{s}: all are what they were",
                         r.tables
                     );
                 }

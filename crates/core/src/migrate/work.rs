@@ -286,7 +286,7 @@ impl Job<'_> {
             dropped(step, &m)?;
             for column in plan::may_lose(&m) {
                 self.ctx.warn(format!(
-                    "{}: {column} can have several values, and the old column one: when a program of the version before writes, only that one is left",
+                    "{}: {column} can hold several values, and the old column only one. If an old program changes that one, the others are lost",
                     step.name
                 ));
             }
@@ -813,7 +813,7 @@ impl Job<'_> {
             .iter()
             .zip(&counts)
             .filter(|(_, n)| **n > 0)
-            .map(|(d, n)| format!("{n} rows of {d}"))
+            .map(|(d, n)| rows_of(*n, d))
             .collect();
         let aside = !wrong.is_empty();
         if aside && !self.settings.set_aside {
@@ -824,7 +824,7 @@ impl Job<'_> {
                 wrong.join("; ")
             );
             return Err(e.with_hint(
-                "change them, or let the step say what they get, with up or down. Or --set-aside takes them out: they stay in the archive, and come back with the other form",
+                "change these rows, or write into the step what they get, with up or down. Or add --set-aside: then they go into the backup, and come back with the other form",
             ));
         }
         let gone: Vec<String> = plan
@@ -844,7 +844,7 @@ impl Job<'_> {
         }
         if aside {
             self.ctx.warn(format!(
-                "taken out, and only in the archive now: {}",
+                "taken out, and only in the backup now: {}",
                 wrong.join("; ")
             ));
             let mut all = demands;
@@ -959,7 +959,12 @@ impl Job<'_> {
         let demands = demands(&m, &plan.before, &self.live()?, false);
         let counts = self.db.misfits(&demands)?;
         if let Some((d, n)) = demands.iter().zip(&counts).find(|(_, n)| **n > 0) {
-            let e = err!(Conflict, "{}: not all rows fit: {n} rows of {d}", note.step);
+            let e = err!(
+                Conflict,
+                "{}: not all rows fit: {}",
+                note.step,
+                rows_of(*n, d)
+            );
             return Err(e.with_hint("change them, and run the same command again"));
         }
         for task in plan.before {
@@ -1277,6 +1282,10 @@ impl Left {
             Self::New => "aside-old",
         }
     }
+}
+
+fn rows_of(n: u64, what: &Demand) -> String {
+    format!("{n} {} of {what}", if n == 1 { "row" } else { "rows" })
 }
 
 /// Somebody else may have changed the database while both forms are there.

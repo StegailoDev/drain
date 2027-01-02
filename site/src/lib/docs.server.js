@@ -8,6 +8,7 @@ const files = import.meta.glob('../../../docs/*.md', { query: '?raw', import: 'd
 /** The pages in the menu's order, with what search engines show about them. */
 const ABOUT = {
 	'getting-started': 'Install drain, make the first backup of a database, restore it, run it every night with cron, and encrypt it.',
+	'first-migration': 'What a migration is, and one from beginning to end: the schema, the questions, both forms side by side, the release, and the way back. For beginners, with pictures.',
 	cli: 'All commands and options of drain: what is stored, compression, encryption, how many backups are kept, places and exit codes.',
 	databases: 'What to know about backups of PostgreSQL, MySQL, MariaDB, MongoDB, SQLite, Redis and Valkey: formats, sslmode, rights and limits.',
 	schemas: 'The schema of a PostgreSQL database as short files for people and Git: compare two, derive the steps between them, and generate code for Drizzle, Prisma, SQLAlchemy, GORM and sqlx.',
@@ -75,6 +76,13 @@ function toHtml(slug, source) {
 }
 
 /** Some pages as they are written, for programs that read text. */
-export const texts = (...slugs) => slugs.map((slug) => sources[slug].trim()).join('\n\n');
+export const texts = (...slugs) =>
+	slugs.map((slug) => sources[slug].replace(/<!-- picture: \w+ -->\n\n/g, '').trim()).join('\n\n');
 
-export const render = (slug) => ({ slug, title: titleOf(slug), description: ABOUT[slug], ...toHtml(slug, sources[slug]) });
+/** What stands between two pictures, and the names of these: text, name, text, … */
+const parts = (html) => html.split(/<!-- picture: (\w+) -->/);
+
+export const render = (slug) => {
+	const { html, sections } = toHtml(slug, sources[slug]);
+	return { slug, title: titleOf(slug), description: ABOUT[slug], parts: parts(html), sections };
+};

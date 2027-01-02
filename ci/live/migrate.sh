@@ -232,6 +232,51 @@ hard() {
   done
 }
 
+people() { sql -d "$DB" -c "SELECT string_agg(concat_ws('|', name, $1), ' ' ORDER BY id) FROM users"; }
+
+example() { # the one of docs/first-migration.md, with `down` and without
+  old=$PWD
+  for DB in with_down without_down; do
+    mkdir "$WORK/$DB-$1"
+    cd "$WORK/$DB-$1"
+    git init -q .
+    sql -c "CREATE DATABASE $DB"
+    sql -d $DB <<S
+CREATE TABLE users (id bigserial PRIMARY KEY, name text NOT NULL, email text NOT NULL, phone text);
+INSERT INTO users (name, email, phone) VALUES ('Ann', 'ann@old', '01'), ('Bob', 'bob@old', NULL), ('Cleo', 'cleo@old', '03');
+S
+    works "$DB: init" "$DRAIN" init "$U/$DB" schema.drn
+    git add -A
+    git -c user.name=test -c user.email=test@example.com commit -qm old
+    sed '/^  phone/d; s/^  email: .*/  user_emails: [str]/' schema.drn >new && mv new schema.drn
+    "$DRAIN" schema derive-steps --name emails >/dev/null 2>&1 || true
+    {
+      head -3 steps/0001-emails.drn
+      printf '\ntable users\n  user_emails: up ARRAY[email]\n'
+      [ $DB = without_down ] || echo '  email: down user_emails[1]'
+      printf '  email: drop\n  phone: drop\n'
+    } >step
+    mv step steps/0001-emails.drn
+    works "$DB: has no questions" "$DRAIN" schema derive-steps --check
+    drains "$DB: there" migrate
+    sql -d $DB -c "UPDATE users SET email = 'ann@new' WHERE name = 'Ann'"
+    same "$DB: the new form follows the old one" "$(people 'user_emails::text')" 'Ann|{ann@new} Bob|{bob@old} Cleo|{cleo@old}'
+    drains "$DB: finish" finish
+    sql -d $DB -c "UPDATE users SET user_emails = '{cleo@new}' WHERE name = 'Cleo'" -c "INSERT INTO users (name, user_emails) VALUES ('Finn', '{finn@new}')"
+    if [ $DB = with_down ]; then
+      drains "$DB: back" rollback --finish
+      same "$DB: what is new has stayed" "$(people 'email, phone')" 'Ann|ann@new|01 Bob|bob@old Cleo|cleo@new|03 Finn|finn@new'
+    else
+      fails "$DB: a new row without an old value" conflict "$DRAIN" rollback "$U/$DB" "$WORK/place-$DB" --finish
+      drains "$DB: back without it" rollback --finish --set-aside
+      same "$DB: old rows are what they were" "$(people 'email, phone')" 'Ann|ann@new|01 Bob|bob@old Cleo|cleo@old|03'
+      drains "$DB: there again" migrate --finish
+      same "$DB: and everything is as it was there" "$(people 'user_emails::text')" 'Ann|{ann@new} Bob|{bob@old} Cleo|{cleo@new} Finn|{finn@new}'
+    fi
+  done
+  cd "$old"
+}
+
 test_version() {
   LABEL="migrate postgres $1"
   start "migrate$1" -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=pass -v "$HERE:/migrate:ro" "postgres:$1-alpine"
@@ -242,7 +287,7 @@ test_version() {
   sql -c 'CREATE DATABASE model'
   project "$WORK/project$1"
   git show HEAD~5:schema.drn >"$WORK/first.drn"
-  for part in ${PARTS:-under_load there_and_back held interrupted by_hand rehearsed twice}; do $part "$1"; done
+  for part in ${PARTS:-under_load there_and_back held interrupted by_hand rehearsed twice example}; do $part "$1"; done
 }
 
 for v in ${*:-9.6 13 16 18 19}; do test_version "$v"; done

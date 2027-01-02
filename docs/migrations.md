@@ -1,5 +1,7 @@
 # Migrations
 
+If this is new to you, begin with [your first migration](first-migration.md): one example, step by step.
+
 drain changes a PostgreSQL database while your program uses it. It makes a backup, puts the new form of the data next
 to the old one, and keeps both in step. The old and the new release of your program work at the same time, and
 there is a way back from the first day.
@@ -17,6 +19,8 @@ What is to be done is in the [steps](schemas.md#steps) that `drain schema derive
 other ones. A step with an open question does not run.
 
 ## What happens
+
+<!-- picture: flow -->
 
 `drain migrate` takes the next step that the database has not gone yet:
 
@@ -190,5 +194,6 @@ asks for `session_replication_role`. Where it may not have that, as in some clou
   begins.
 * A table cannot get a new name in the same step in which another table takes the old one: programs of both forms would mean different tables by it.
   Make two steps of it.
-* The room for the new columns, and for indexes on them, has to be there, and PostgreSQL has to clean up after each row that gets a new value.
+* drain does not know how much room the disk of the database has. A table that gets new values can need twice its space for a while, and
+  the log of PostgreSQL grows. If the disk is full, PostgreSQL stops, also for your programs. Make room then, and run the same command again.
 * Owners and granted rights are not in the steps. A new table belongs to the user who migrates; a column that takes the place of another has its rights.

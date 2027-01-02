@@ -37,7 +37,7 @@ pub fn sum(data: &[u8]) -> Sum {
 /// Everything that the blocks do not say.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Index {
-    /// `drain 0.3.0`
+    /// `drain 0.5.0`
     pub writer: String,
     /// The version of PostgreSQL that the rows are from.
     pub server: String,

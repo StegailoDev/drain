@@ -1,7 +1,12 @@
 <script>
 	import { resolve } from '$app/paths';
+	import Back from '#lib/Back.svelte';
+	import Flow from '#lib/Flow.svelte';
+	import Journey from '#lib/Journey.svelte';
 	import Seo from '#lib/Seo.svelte';
 	import { REPO } from '#lib/site.js';
+
+	const PICTURES = { journey: Journey, back: Back, flow: Flow };
 
 	let { data } = $props();
 	const link = (slug) => resolve('/docs/[slug]', { slug }) + '/';
@@ -19,7 +24,12 @@
 	</nav>
 	<main class="prose">
 		<!-- Our own files from docs/, rendered at build time. -->
-		{@html data.page.html}
+		{#each data.page.parts as part, i (i)}
+			{#if i % 2}
+				{@const Picture = PICTURES[part]}
+				<div class="picture"><Picture /></div>
+			{:else}{@html part}{/if}
+		{/each}
 		<p class="end">
 			{#if next}<a href={link(next.slug)}>Next: {next.title}</a>{/if}
 			<a href="{REPO}/edit/master/docs/{data.page.slug}.md">Edit this page</a>
@@ -73,6 +83,9 @@
 	}
 	aside a {
 		min-height: 32px;
+	}
+	.picture {
+		margin-block: 32px;
 	}
 	.end {
 		display: flex;

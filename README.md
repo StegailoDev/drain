@@ -92,6 +92,7 @@ has tried drain yet.
 ## Documentation
 
 * [Getting started](docs/getting-started.md)
+* [Your first migration](docs/first-migration.md), for beginners
 * [Command line](docs/cli.md)
 * [Databases](docs/databases.md)
 * [Schemas](docs/schemas.md)

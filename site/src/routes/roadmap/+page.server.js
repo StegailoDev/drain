@@ -107,11 +107,11 @@ drain rollback env:DATABASE_URL s3://backups/shop`
 const FAQ = [
 	[
 		'Can I use any of this today?',
-		'Most of it. Up to 0.5 it is there: schemas, code for your ORM, archives, and migrations there and back, all of this for PostgreSQL. What comes after it is a plan, without dates, and names may still change.'
+		'Most of it. Version 0.5 has schemas, code for your ORM, archives, and migrations there and back, all of this for PostgreSQL. What comes after it is a plan, without dates, and names may still change.'
 	],
 	[
 		'Can every migration be rolled back?',
-		'Yes, if its tables have primary keys, as drain finds the old rows by them. A step only needs up, such as user_emails: up ARRAY[email], and often not even that. Without more, a rollback gives every old row the value it had, and rows that came since get an empty one, or the default of the column. If you also write down, such as email: down user_emails[1], they get their value from the new column, and nothing that was written since is lost. What the old column has no room for, such as a second address, is stored in an archive before drain goes back.'
+		'Yes, if its tables have primary keys, as drain finds the old rows by them. A step only needs up, such as user_emails: up ARRAY[email], and often not even that. Without more, a rollback gives every old row the value it had, and rows that came since get an empty one, or the default of the column; if it may not be empty, drain stops and asks. If you also write down, such as email: down user_emails[1], they get their value from the new column, and nothing that was written since is lost. What the old column has no room for, such as a second address, is stored in an archive before drain goes back.'
 	],
 	[
 		'How long does a migration take?',

@@ -106,3 +106,8 @@ drain verify s3://backups/shop --identity backup.key
 This fetches the newest backup, decrypts it and compares every checksum. What it cannot tell
 is whether your application is happy with the data, so restore into an empty database from
 time to time.
+
+## Change the database
+
+With PostgreSQL, drain also changes the schema while your program runs, and goes back if the change was wrong.
+[Your first migration](first-migration.md) shows it from beginning to end.

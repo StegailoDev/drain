@@ -278,6 +278,7 @@ pub struct Filled {
     /// Only rows with such a value get another one. Otherwise those without one.
     pub misfit: Option<Misfit>,
     /// Columns that the value comes from. If they are what they were, the value is too.
+    /// Without any, an archive is the only one that knows, and is always right.
     pub depends: Vec<String>,
     /// The column of a table that it refers to. What an archive says is only taken if
     /// that row is still there.
@@ -1021,16 +1022,6 @@ impl<'a> Begin<'a> {
                     .map(|c| c.name.clone())
                     .filter(|c| named.contains(c))
                     .collect();
-            }
-            // A way back that says how the old value comes from the new one.
-            if depends.is_empty() && link.from.is_none() {
-                for other in m.links.iter().filter(|o| o.goes()) {
-                    if let Some(How::By(sql)) = &other.down
-                        && mentions(sql, link.to.as_deref().into_iter())
-                    {
-                        depends.extend(other.from.clone());
-                    }
-                }
             }
             columns.push(Filled {
                 column: link.beside.clone(),

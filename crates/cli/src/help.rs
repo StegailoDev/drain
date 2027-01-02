@@ -168,6 +168,8 @@ Exit status: 0 done, 1 failed, 2 wrong usage, 3 compared and not the same,
 23 some places have no backup, 130 interrupted. drain never schedules anything: use cron or a systemd timer.
 
   0 3 * * *  drain backup env:DATABASE_URL s3://backups/shop --daily 7 --weekly 4
+
+Migrations, step by step: https://drain.stegailo.com/docs/first-migration/
 ";
 
 pub const GUIDE: &str = include_str!("guide.md");
