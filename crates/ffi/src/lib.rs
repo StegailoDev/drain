@@ -275,6 +275,13 @@ fn perform(command: &str, s: &Settings) -> Result<(String, bool), Failure> {
         "diff" => drain::diff(s)?.to_json(),
         "generate" => drain::generate(s)?.to_json(),
         "derive-steps" => drain::derive_steps(s)?.to_json(),
+        "migrate" => drain::migrate(s)?.to_json(),
+        "finish" => drain::finish(s)?.to_json(),
+        "rollback" => drain::rollback(s)?.to_json(),
+        "rehearse" => {
+            let rehearsed = drain::rehearse(s)?;
+            return Ok((rehearsed.to_json(), false));
+        }
         other => return Err(format!("there is no command {other}").into()),
     };
     Ok((json, false))

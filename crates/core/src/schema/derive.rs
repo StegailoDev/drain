@@ -38,11 +38,11 @@ impl Derived {
     }
 }
 
-struct Known {
-    number: u32,
-    path: PathBuf,
-    text: String,
-    step: Step,
+pub(crate) struct Known {
+    pub number: u32,
+    pub path: PathBuf,
+    pub text: String,
+    pub step: Step,
 }
 
 /// `schema/` or `schema.drn`, whatever there is.
@@ -62,7 +62,7 @@ pub fn default_path() -> Result<PathBuf> {
 }
 
 /// The steps in a directory, in their order.
-fn read_steps(dir: &Path, scope: &Scope) -> Result<Vec<Known>> {
+pub(crate) fn read_steps(dir: &Path, scope: &Scope) -> Result<Vec<Known>> {
     let mut steps: Vec<Known> = Vec::new();
     if !dir.exists() {
         return Ok(steps);

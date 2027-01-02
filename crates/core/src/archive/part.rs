@@ -41,7 +41,7 @@ fn matches(pattern: &str, name: &str) -> bool {
 }
 
 /// `items`, or `app.items`: without a schema, in any.
-fn means(pattern: &str, name: &Name) -> bool {
+pub fn means(pattern: &str, name: &Name) -> bool {
     let halves = pattern.char_indices().filter(|(_, c)| *c == '.');
     let mut halves = halves.map(|(at, _)| (&pattern[..at], &pattern[at + 1..]));
     matches(pattern, &name.name)

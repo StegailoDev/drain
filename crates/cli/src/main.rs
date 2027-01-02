@@ -54,7 +54,8 @@ fn main() -> ExitCode {
 
 const COMMANDS: &[&str] = &[
     "check", "backup", "list", "restore", "verify", "prune", "dump", "export", "init", "diff",
-    "generate", "schema", "tools", "keygen", "update", "guide",
+    "generate", "schema", "migrate", "finish", "rollback", "rehearse", "tools", "keygen", "update",
+    "guide",
 ];
 
 /// What follows `drain schema`.
@@ -182,7 +183,15 @@ fn read(command: &str, args: &[String], json: bool) -> Result<Input> {
         let needed = |line: &&str| {
             matches!(
                 command,
-                "check" | "backup" | "dump" | "init" | "diff" | "generate"
+                "check"
+                    | "backup"
+                    | "dump"
+                    | "init"
+                    | "diff"
+                    | "generate"
+                    | "migrate"
+                    | "finish"
+                    | "rollback"
             ) || line.split_whitespace().next() != Some("from")
         };
         // Lines stay where they are, for messages.
@@ -410,6 +419,35 @@ fn perform(command: &str, mut s: Settings, places: &[&str], ui: &ui::Ui) -> Resu
             ui.derived(&derived, check, dry_run);
             let late = check && !derived.is_done();
             return Ok(ExitCode::from(if late { DIFFERENT } else { 0 }));
+        }
+        "migrate" | "finish" | "rollback" => {
+            if let Some((from, to)) = places.split_first() {
+                s.set("from", from)?;
+                to_all(&mut s, to)?;
+            }
+            let dry_run = s.dry_run;
+            let done = match command {
+                "migrate" => drain::migrate(&s)?,
+                "finish" => drain::finish(&s)?,
+                _ => drain::rollback(&s)?,
+            };
+            ui.migrated(command, &done, dry_run);
+        }
+        "rehearse" => {
+            let form = "drain rehearse ARCHIVE TEST-DATABASE";
+            too_many(2, form)?;
+            let [from, to] = places else {
+                return Err(usage(
+                    "rehearse needs an archive, and a test database to restore it into",
+                    form,
+                ));
+            };
+            s.set("from", from)?;
+            to_all(&mut s, &[to])?;
+            let rehearsed = drain::rehearse(&s)?;
+            ui.rehearsed(&rehearsed);
+            let same = rehearsed.is_same();
+            return Ok(ExitCode::from(if same { 0 } else { DIFFERENT }));
         }
         "tools" => {
             ui.tools(&match places {

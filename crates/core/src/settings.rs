@@ -178,9 +178,19 @@ pub struct Settings {
     pub orm: Option<crate::Orm>,
     /// Write nothing, and tell whether the code or the step is up to date.
     pub check: bool,
+    /// How long programs may have to wait for one piece of a migration.
+    pub max_wait: Duration,
+    /// How long a migration looks for a moment in which such a piece fits.
+    pub give_up: Duration,
+    /// Do not wait between the two halves of a step: one form is enough.
+    pub finish: bool,
+    /// Take rows out that do not fit. They are in the archive then.
+    pub set_aside: bool,
     /// How to reach the places.
     pub place: dsync::Config,
     pub(crate) s3_keys: crate::remote::s3::Keys,
+    /// What a backup is made for, if it is a migration.
+    pub(crate) step: Option<String>,
     pub events: Events,
     pub cancel: Cancel,
 }
@@ -226,8 +236,13 @@ impl Default for Settings {
             steps: None,
             orm: None,
             check: false,
+            max_wait: Duration::from_secs(5),
+            give_up: Duration::from_secs(600),
+            finish: false,
+            set_aside: false,
             place,
             s3_keys: Default::default(),
+            step: None,
             events: Events::default(),
             cancel: Cancel::default(),
         }
@@ -279,6 +294,10 @@ pub const NAMES: &[(&str, ValueKind)] = &[
     ("steps", ValueKind::One),
     ("orm", ValueKind::One),
     ("check", ValueKind::Switch),
+    ("max-wait", ValueKind::One),
+    ("give-up", ValueKind::One),
+    ("finish", ValueKind::Switch),
+    ("set-aside", ValueKind::Switch),
     // The rest goes to dsync.
     ("s3-endpoint", ValueKind::One),
     ("s3-region", ValueKind::One),
@@ -421,6 +440,16 @@ impl Settings {
             "steps" => self.steps = Some(value.into()),
             "orm" => self.orm = Some(value.parse()?),
             "check" => self.check = flag(value)?,
+            "max-wait" => {
+                let wait = duration(value)?;
+                if wait < Duration::from_millis(100) {
+                    bail!(Usage, "less than 100ms is too little for anything");
+                }
+                self.max_wait = wait;
+            }
+            "give-up" => self.give_up = duration(value)?,
+            "finish" => self.finish = flag(value)?,
+            "set-aside" => self.set_aside = flag(value)?,
             "s3-access-key" | "s3-secret-key" | "s3-session-token" => {
                 let key = secret(value)?;
                 self.place.set(name, key.expose())?;
@@ -550,6 +579,11 @@ fn number(value: &str) -> Result<u32> {
 
 /// `90s`, `10m`, `12h`, `30d`, `4w`, `1y`.
 fn duration(value: &str) -> Result<Duration> {
+    if let Some(Ok(n)) = value.strip_suffix("ms").map(str::parse::<u32>)
+        && n > 0
+    {
+        return Ok(Duration::from_millis(u64::from(n)));
+    }
     let split = value.len() - value.chars().next_back().map_or(0, char::len_utf8);
     let (n, unit) = value.split_at(split);
     let unit = match unit {

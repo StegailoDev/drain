@@ -1,0 +1,5 @@
+table books
+  title: up title::character varying(200)
+
+table people
+  plan: up 'free'

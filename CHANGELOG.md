@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.0
+
+drain changes a PostgreSQL database while programs use it, and brings it back.
+
+* `drain migrate` makes a backup, puts the new form of the data next to the old one, and keeps both in step, so that the old and
+  the new release of a program work at the same time. `drain finish` removes the old form.
+* `drain rollback` undoes the last step, before or after `drain finish`. What was written since stays if the step says how,
+  with `down`. Old values come from the backup.
+* `drain rehearse` restores a backup into a test database, goes all steps there and back, and compares every table.
+* Nobody waits for one piece of it longer than `--max-wait`. In our tests with a limit of 2 seconds and 200,000 rows under constant load, the
+  longest transaction took 0.8 seconds. If a piece takes longer, it is undone and tried again.
+* After an interruption, the same command goes on where it was.
+* There is no table of drain in the database. Where it stands is seen from its schema.
+* Steps have `done:`, a query that says whether `run:` is complete, so that many rows can be changed a part at a time.
+* Backups that were made for a migration do not count for `--keep` and its relatives.
+* In Rust: `migrate`, `finish`, `rollback`, `rehearse`, and their async twins. In C: commands with the same names.
+
 ## 0.4.0
 
 The schema is made to be written by people, and to live in Git. Nothing of this changes a database yet.

@@ -35,7 +35,7 @@ typedef void (*drain_event_fn)(void *user, int kind, const char *text);
 /* `bytes` is what the database has sent so far. */
 typedef void (*drain_progress_fn)(void *user, uint64_t bytes, double elapsed_seconds);
 
-/* Version of the library, such as "0.3.0". */
+/* Version of the library, such as "0.5.0". */
 const char *drain_version(void);
 
 drain *drain_new(void);
@@ -71,6 +71,12 @@ void drain_on_progress(drain *job, drain_progress_fn callback, void *user);
  *   "generate" code for "orm" into the file "out", from the schema "from"
  *   "derive-steps"  the step from "schema" as it was to what it is, into a file
  *              in the directory "steps"
+ *   "migrate"  the next step in the database "from", with a backup at the place
+ *              "to" before; then the old and the new form are side by side
+ *   "finish"   removes the form that is not needed any more
+ *   "rollback" undoes the last step, also after "finish"
+ *   "rehearse" goes all steps and back in the test database "to", with the data
+ *              of the archive "from", and compares
  *   "tools"    which programs of databases are there
  *
  * `result`, if not NULL, is set to what has happened as JSON, or to NULL after
@@ -78,8 +84,8 @@ void drain_on_progress(drain *job, drain_progress_fn callback, void *user);
  * job. The fields are those of `drain COMMAND --json`; list, prune and tools
  * give an array.
  *
- * "diff", and "generate" and "derive-steps" with "check", return DRAIN_OK also
- * if two things are not the same: "same", "changed" and "questions" in the
+ * "diff" and "rehearse", and "generate" and "derive-steps" with "check", return
+ * DRAIN_OK also if two things are not the same: "same", "changed" and "questions" in the
  * result say so.
  */
 int drain_run(drain *job, const char *command, const char **result);

@@ -9,15 +9,15 @@
 
 pub(crate) mod derive;
 mod diff;
-mod drn;
-mod files;
-mod fingerprint;
-mod git;
+pub(crate) mod drn;
+pub(crate) mod files;
+pub(crate) mod fingerprint;
+pub(crate) mod git;
 pub(crate) mod jobs;
 mod model;
 mod short;
 pub(crate) mod sql;
-mod steps;
+pub(crate) mod steps;
 pub(crate) mod text;
 
 pub use diff::Change;

@@ -116,6 +116,9 @@ pub struct Run {
     /// Bytes that this backup has added to the place.
     pub stored: u64,
     pub encrypted: bool,
+    /// If it was made for a migration: the name of the step, where it begins and ends, and
+    /// what the backup is for.
+    pub step: Option<String>,
 }
 
 impl Run {
@@ -156,7 +159,7 @@ impl Run {
     pub(crate) fn as_json(&self) -> Value {
         let parts = self.parts.iter().map(Part::as_json);
         let files = self.files.iter().map(|f| json!([f.path, f.size, f.hash]));
-        json!({
+        let mut all = json!({
             "drain": 1,
             "name": self.name,
             "id": self.id,
@@ -169,7 +172,11 @@ impl Run {
             "encrypted": self.encrypted,
             "parts": parts.collect::<Vec<_>>(),
             "files": files.collect::<Vec<_>>(),
-        })
+        });
+        if let Some(step) = &self.step {
+            all["step"] = json!(step);
+        }
+        all
     }
 
     /// Whoever can write to the place can write anything into the description, so
@@ -201,6 +208,7 @@ impl Run {
             files: Vec::new(),
             stored: number(&v, "stored")?,
             encrypted: v["encrypted"] == true,
+            step: v["step"].as_str().map(str::to_string),
         };
         if !valid_name(&run.name) || time_of(&run.id).is_none() {
             return Err(missing("name"));
@@ -354,6 +362,7 @@ mod tests {
             }],
             stored: 5,
             encrypted: false,
+            step: None,
         }
     }
 

@@ -1,0 +1,5 @@
+run:
+  UPDATE books SET pages = 1 WHERE id IN (SELECT id FROM books WHERE pages = 0 LIMIT 20000);
+
+done:
+  SELECT NOT EXISTS (SELECT 1 FROM books WHERE pages = 0)

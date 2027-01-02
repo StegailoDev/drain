@@ -78,15 +78,32 @@ impl Plan {
             return Self::default();
         }
         let mut series: BTreeMap<_, Vec<&Run>> = BTreeMap::new();
-        for run in &catalog.runs {
+        // Backups of migrations do not count for the rules, unless there are no others.
+        let counts = |run: &Run| {
+            let mut same = catalog.runs.iter().filter(|r| r.name == run.name);
+            run.step.is_none() || same.all(|r| r.step.is_some())
+        };
+        for run in catalog.runs.iter().filter(|r| counts(r)) {
             if wanted(&run.name, run.incremental) {
                 series.entry(run.series()).or_default().push(run);
             }
         }
-        let gone: Vec<&Run> = series
+        let mut gone: Vec<&Run> = series
             .values()
             .flat_map(|runs| unwanted(runs, keep, now))
             .collect();
+        // They go when everything that is kept is newer.
+        let kept = |r: &&Run| r.step.is_none() && !gone.iter().any(|g| g.label() == r.label());
+        let kept: Vec<&Run> = catalog.runs.iter().filter(kept).collect();
+        let old = |run: &&Run| {
+            let times = kept.iter().filter(|r| r.name == run.name);
+            let oldest = times.map(|r| r.time()).min();
+            oldest.is_some_and(|oldest| run.time() < oldest)
+        };
+        let any = |run: &&Run| wanted(&run.name, true) || wanted(&run.name, false);
+        let others = catalog.runs.iter().filter(|r| !counts(r));
+        let others: Vec<&Run> = others.filter(any).filter(old).collect();
+        gone.extend(others);
         let labels: HashSet<String> = gone.iter().map(|r| r.label()).collect();
         let used: HashSet<&str> = catalog
             .runs
@@ -210,6 +227,7 @@ mod tests {
                 .collect(),
             stored: 0,
             encrypted: false,
+            step: None,
         }
     }
 
@@ -284,6 +302,46 @@ mod tests {
         assert_eq!(
             unwanted(&all[50..], &Keep { within, ..keep }, NOW).len(),
             69
+        );
+    }
+
+    #[test]
+    fn migrations() {
+        let step = |day: i64| Run {
+            step: Some("0001-x a b before".into()),
+            ..run("a", NOW - day * DAY - 60, &[])
+        };
+        let mut runs = vec![step(1), step(2), step(3), step(9)];
+        let keep = Keep {
+            daily: Some(3),
+            ..Keep::default()
+        };
+        let gone = |runs: &[Run]| {
+            let catalog = Catalog {
+                runs: runs.to_vec(),
+                files: Default::default(),
+            };
+            let plan = Plan::new(&catalog, &keep, &|_, incremental| incremental, NOW);
+            let all = plan.runs.iter().map(|r| (r.step.is_some(), r.id.clone()));
+            all.collect::<Vec<_>>()
+        };
+        assert!(gone(&runs).is_empty());
+        let nightly = (0..5).map(|day| Run {
+            incremental: true,
+            ..run("a", NOW - day * DAY, &[])
+        });
+        runs.extend(nightly);
+        runs.sort_by_key(|r| std::cmp::Reverse(r.time()));
+        let id = |time| id_of(time);
+        assert_eq!(
+            gone(&runs),
+            [
+                (false, id(NOW - 3 * DAY)),
+                (false, id(NOW - 4 * DAY)),
+                (true, id(NOW - 2 * DAY - 60)),
+                (true, id(NOW - 3 * DAY - 60)),
+                (true, id(NOW - 9 * DAY - 60)),
+            ]
         );
     }
 

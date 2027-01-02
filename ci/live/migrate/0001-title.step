@@ -1,0 +1,5 @@
+table books
+  title: from name
+  price: up price::numeric(12,2)
+  price: down price::text
+  owner: up 1 + id % 10

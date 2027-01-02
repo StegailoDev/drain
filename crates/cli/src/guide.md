@@ -7,16 +7,18 @@ Redis and Valkey. One command does one thing and ends. It never asks, and never 
 
 1. Add `--json` to every command. Each line of stdout is an object with `event`. The last
    one is the result (`check`, `backup`, `run`, `restore`, `verify`, `prune`, `dump`, `export`, `init`,
-   `diff`, `derive-steps`, `generate`, `update`) or
+   `diff`, `derive-steps`, `generate`, `migrate`, `finish`, `rollback`, `rehearse`, `update`) or
    `{"event":"error","code":…,"message":…,"hint":…}`.
 2. Trust the exit status: 0 done, 1 failed, 2 wrong usage, 3 compared and not
-   the same (`diff`, and `generate` and `schema derive-steps` with `--check`), 23 some places have no backup.
+   the same (`diff`, `rehearse`, and `generate` and `schema derive-steps` with `--check`), 23 some places have no backup.
 3. Do not put passwords into commands. Use `env:NAME` or `file:PATH` in their place:
    `drain backup env:DATABASE_URL s3://backups/shop`.
 4. `restore` refuses to touch a database with data. Only add `--replace` if the user has
    said that this data may be lost.
 5. `backup` and `prune` delete old backups only with `--keep`, `--daily`, `--weekly`,
    `--monthly`, `--yearly` or `--keep-for`. Show `drain prune PLACE … --dry-run` first.
+6. `migrate`, `finish` and `rollback` change the database. Only run them if the user wants that for this database. Never run
+   `finish` by yourself: it removes what the old release of the program needs.
 
 ## Steps
 
@@ -64,7 +66,27 @@ drain generate env:DATABASE_URL --orm drizzle --out schema.ts --json
   as a database. Do not edit what is generated; run it again. With `sqlx`, `*_queries.rs` beside it
   is for the user to edit.
 - `limits` lists what the code cannot say, such as views or checks. Tell the user about those that matter.
-- None of these changes a database, and drain cannot migrate one yet: steps are for a later version.
+- None of these changes a database.
+
+## Migrations (PostgreSQL)
+
+```sh
+drain rehearse s3://backups/shop env:TEST_URL --json       # newest archive: there, back, compared
+drain migrate env:DATABASE_URL s3://backups/shop -n --json # which steps would run
+drain migrate env:DATABASE_URL s3://backups/shop --json    # backup, then old and new form side by side
+drain finish env:DATABASE_URL s3://backups/shop --json     # the old form goes
+drain rollback env:DATABASE_URL s3://backups/shop --json   # or back, before or after finish
+```
+
+- They need the schema and `steps/` of the project, and always the same place: the way back reads the backups there.
+- `migrate` stops when `waiting` names a step: now the new release of the program goes out, then `finish`. With
+  `--finish` it goes all steps without a stop, which is right for test databases only.
+- Writes wait at most `--max-wait` (default 5s) for one piece. The whole takes as long as the data needs. After an interruption
+  or `busy`, run the same command again.
+- `conflict` with rows that do not fit: tell the user how many there are. `--set-aside` takes them out of the table, so ask first.
+- `conflict` with a database that fits no step: somebody changed it by hand. Show the difference, do not repair it by yourself.
+- New values that the old column cannot know need `down`, such as `email: down user_emails[1]`. SQL below `run:` may run twice; for many
+  rows, use `LIMIT` and a query below `done:`.
 
 ## Choices
 

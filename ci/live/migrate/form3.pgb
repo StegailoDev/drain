@@ -1,0 +1,6 @@
+\set id random(1, :books)
+INSERT INTO books (title, price, owner, code, pages) VALUES ('paged', 9.5, 1 + :id % 10, left(md5(random()::text || clock_timestamp()), 20), 12);
+UPDATE books SET price = price + 1, pages = pages + 1 WHERE id = :id;
+INSERT INTO tags VALUES (:id, 'hot') ON CONFLICT DO NOTHING;
+SELECT title, price, pages FROM books WHERE id = :id;
+UPDATE people SET name = 'some person' WHERE id = 1 + :id % 1000;

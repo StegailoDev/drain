@@ -1,0 +1,17 @@
+table drafts
+  drop
+
+table old_notes
+  from notes
+
+table sales
+  receipt: in run
+
+table tickets
+  grade: drop
+
+run:
+  UPDATE tickets t SET state = 'closed'
+  WHERE state = 'open' AND EXISTS (SELECT 1 FROM tickets o WHERE o.seat = t.seat AND o.state = 'open' AND o.id > t.id);
+  INSERT INTO receipts (name) SELECT s.name FROM sales s WHERE NOT EXISTS (SELECT 1 FROM receipts r WHERE r.name = s.name);
+  UPDATE sales s SET receipt = r.id FROM receipts r WHERE r.name = s.name AND s.receipt IS NULL;

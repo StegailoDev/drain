@@ -42,7 +42,7 @@ fn names(answer: &str) -> Vec<Name> {
 }
 
 /// Files that psql reads, wherever it runs.
-struct Files<'a> {
+pub(super) struct Files<'a> {
     dir: TempDir,
     /// The directory as psql has to call it.
     inside: String,
@@ -77,6 +77,10 @@ struct File {
     path: std::path::PathBuf,
     inside: String,
 }
+
+/// The numbers of `text` and `text[]`, which are the same in every database.
+const TEXT: u32 = 25;
+const TEXTS: u32 = 1009;
 
 /// Foreign keys and triggers that are off while rows go into tables that are there.
 struct Put {
@@ -180,6 +184,57 @@ impl Postgres {
         }
         talk.ask("")?;
         talk.end()
+    }
+
+    /// `psql`, and the files that it can read.
+    pub(super) fn talk_and_files(&self, database: &str) -> Result<(Talk<'_>, Files<'_>)> {
+        let toolbox = self.psql()?;
+        let dir = TempDir::new(self.settings.temp_dir.as_deref())?;
+        let (talk, inside) = self.talk_with(database, dir.path())?;
+        let files = Files {
+            dir,
+            inside,
+            toolbox,
+            count: AtomicU32::new(0),
+        };
+        Ok((talk, files))
+    }
+
+    /// Puts some columns of a table of an archive into another table.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "all of it is needed in one place"
+    )]
+    pub(super) fn load_into(
+        &self,
+        talk: &mut Talk,
+        archive: &Archive,
+        table: &Table,
+        columns: &[usize],
+        into: &Name,
+        files: &Files,
+        words_as_text: bool,
+    ) -> Result<()> {
+        let index = archive.index();
+        let is_word = |ty: u32| index.types[ty as usize].kind == Kind::Enum;
+        // Their list may not be there any more.
+        let text = |ty: u32| match index.types[ty as usize].kind {
+            Kind::Enum => Some(TEXT),
+            Kind::Array(of) if is_word(of) => Some(TEXTS),
+            _ => None,
+        };
+        let text = |ty: u32| text(ty).filter(|_| words_as_text);
+        let types = columns.iter().map(|c| table.columns[*c].ty);
+        let mut oids = self.oids_of(
+            talk,
+            archive,
+            types.filter(|t| text(*t).is_none()).collect(),
+        )?;
+        for (ty, oid) in oids.iter_mut().enumerate() {
+            *oid = text(ty as u32).unwrap_or(*oid);
+        }
+        let threads = self.settings.compress_threads;
+        self.load_table(talk, archive, table, columns, into, &oids, files, threads)
     }
 
     /// `psql` that can read files in `dir`, and how it calls that directory.
@@ -407,12 +462,16 @@ impl Postgres {
     /// The numbers that the types of the archive have in this database.
     fn oids(&self, talk: &mut Talk, archive: &Archive, plan: &Plan) -> Result<Vec<u32>> {
         let index = archive.index();
-        let mut needed = vec![false; index.types.len()];
         let columns = plan.tables.iter().flat_map(|(i, columns)| {
             let table = &index.tables[*i];
             columns.iter().map(|c| table.columns[*c].ty)
         });
-        let mut next: Vec<u32> = columns.collect();
+        self.oids_of(talk, archive, columns.collect())
+    }
+
+    fn oids_of(&self, talk: &mut Talk, archive: &Archive, mut next: Vec<u32>) -> Result<Vec<u32>> {
+        let index = archive.index();
+        let mut needed = vec![false; index.types.len()];
         while let Some(ty) = next.pop() {
             if !std::mem::replace(&mut needed[ty as usize], true) {
                 next.extend(index.types[ty as usize].kind.inner());

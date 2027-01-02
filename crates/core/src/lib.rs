@@ -31,6 +31,7 @@ mod incremental;
 mod index;
 mod jobs;
 mod json;
+mod migrate;
 mod net;
 mod place;
 mod prune;
@@ -50,6 +51,7 @@ pub use dsync;
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Cancel, Event, Events};
 pub use jobs::{Backup, Check, Exported, Pruned, Restored, Stored, Verified};
+pub use migrate::work::{Gone, Migrated, Rehearsed};
 pub use schema::derive::Derived;
 pub use schema::jobs::{Diff, Init};
 pub use schema::{Change, Schema};
@@ -293,6 +295,61 @@ pub fn derive_steps(settings: &Settings) -> Result<Derived> {
 /// Like [`derive_steps`], for async code.
 pub async fn derive_steps_async(settings: &Settings) -> Result<Derived> {
     run_async(settings, schema::derive::derive_steps).await
+}
+
+/// Takes the database `from` through the steps that it has not gone yet, while programs use
+/// it. Before that, it makes a backup at the places `to`.
+///
+/// After a step that changes what programs see, both forms are there, and programs of the
+/// version before and of the new one work at the same time. Then it stops, and
+/// [`finish`] removes the old form. With [`Settings::finish`], it does that at once.
+///
+/// If it was interrupted, the next call goes on where it was. No write waits for longer
+/// than [`Settings::max_wait`].
+pub fn migrate(settings: &Settings) -> Result<Migrated> {
+    run(settings, migrate::work::migrate)
+}
+
+/// Like [`migrate`](crate::migrate()), for async code.
+pub async fn migrate_async(settings: &Settings) -> Result<Migrated> {
+    run_async(settings, migrate::work::migrate).await
+}
+
+/// Removes the form of the database `from` that is not needed any more: the old one after
+/// [`migrate`](crate::migrate()), and the new one after [`rollback`]. What goes with it is
+/// in a backup at the places `to` before.
+///
+/// Rows that do not fit are an error, unless [`Settings::set_aside`] is set.
+pub fn finish(settings: &Settings) -> Result<Migrated> {
+    run(settings, migrate::work::finish)
+}
+
+/// Like [`finish`], for async code.
+pub async fn finish_async(settings: &Settings) -> Result<Migrated> {
+    run_async(settings, migrate::work::finish).await
+}
+
+/// Undoes the last step in the database `from`. If the old form is still there, the new one
+/// goes. After [`finish`], the old form comes back next to the new one, with what has been
+/// written since and what the backups at the places `to` have.
+pub fn rollback(settings: &Settings) -> Result<Migrated> {
+    run(settings, migrate::work::rollback)
+}
+
+/// Like [`rollback`], for async code.
+pub async fn rollback_async(settings: &Settings) -> Result<Migrated> {
+    run_async(settings, migrate::work::rollback).await
+}
+
+/// Restores the archive `from` into the test database `to`, takes it through the steps,
+/// back, and compares. See [`Rehearsed::is_same`].
+pub fn rehearse(settings: &Settings) -> Result<Rehearsed> {
+    run(settings, migrate::work::rehearse)
+}
+
+/// Like [`rehearse`], for async code.
+pub async fn rehearse_async(settings: &Settings) -> Result<Rehearsed> {
+    run_async(settings, migrate::work::rehearse).await
 }
 
 /// Writes code for [`Settings::orm`] into the file [`Settings::out`], from the schema of

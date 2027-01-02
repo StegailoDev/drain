@@ -12,7 +12,7 @@ pub(crate) fn full(name: &Name) -> String {
     }
 }
 
-fn list(names: &[String]) -> String {
+pub(crate) fn list(names: &[String]) -> String {
     let names = names.iter().map(|n| quote(n));
     names.collect::<Vec<_>>().join(", ")
 }
@@ -55,7 +55,7 @@ pub fn value_sql(value: &Value) -> String {
     }
 }
 
-fn default(value: &Value) -> String {
+pub(crate) fn default(value: &Value) -> String {
     match value {
         // Operators are only allowed in brackets.
         Value::Sql(sql) => format!(" DEFAULT ({sql})"),
@@ -63,7 +63,7 @@ fn default(value: &Value) -> String {
     }
 }
 
-fn sequence_options(o: &SequenceOptions) -> String {
+pub(crate) fn sequence_options(o: &SequenceOptions) -> String {
     let mut out = String::new();
     for (words, value) in [
         ("INCREMENT BY", o.step),
@@ -82,7 +82,7 @@ fn sequence_options(o: &SequenceOptions) -> String {
     out
 }
 
-fn with_options(options: &[String]) -> String {
+pub(crate) fn with_options(options: &[String]) -> String {
     if options.is_empty() {
         return String::new();
     }
@@ -93,7 +93,7 @@ fn with_options(options: &[String]) -> String {
     format!(" WITH ({})", options.collect::<Vec<_>>().join(", "))
 }
 
-fn timing(t: Timing) -> &'static str {
+pub(crate) fn timing(t: Timing) -> &'static str {
     match t {
         Timing::Immediate => "",
         Timing::Deferrable => " DEFERRABLE",
@@ -101,7 +101,7 @@ fn timing(t: Timing) -> &'static str {
     }
 }
 
-fn column(table: &Name, c: &Column) -> String {
+pub(crate) fn column(table: &Name, c: &Column) -> String {
     let mut out = format!("{} ", quote(&c.name));
     let usual = |a: &Auto| {
         let name = default_name(&table.name, &[&c.name], "seq");
@@ -176,7 +176,7 @@ fn key(kind: &str, k: &Key) -> String {
     out + timing(k.timing)
 }
 
-fn check(c: &Check) -> String {
+pub(crate) fn check(c: &Check) -> String {
     let mut out = format!("CONSTRAINT {} CHECK ({})", quote(&c.name), c.expression);
     if c.no_inherit {
         out += " NO INHERIT";
@@ -244,7 +244,7 @@ pub fn index_part(p: &IndexPart) -> String {
     out
 }
 
-fn index(on: &Name, i: &Index) -> String {
+pub(crate) fn index(on: &Name, i: &Index) -> String {
     let unique = if i.unique { "UNIQUE " } else { "" };
     let parts: Vec<_> = i.parts.iter().map(index_part).collect();
     let mut out = format!(
@@ -267,7 +267,7 @@ fn index(on: &Name, i: &Index) -> String {
     out
 }
 
-fn foreign_key(k: &ForeignKey) -> String {
+pub(crate) fn foreign_key(k: &ForeignKey) -> String {
     let mut out = format!(
         "FOREIGN KEY ({}) REFERENCES {} ({})",
         list(&k.columns),
@@ -309,7 +309,7 @@ fn domain(d: &Domain) -> String {
     out
 }
 
-fn view(v: &View) -> String {
+pub(crate) fn view(v: &View) -> String {
     let kind = if v.materialized {
         "MATERIALIZED VIEW"
     } else {
@@ -550,12 +550,10 @@ fn nodes(s: &Schema, with_keys: bool) -> Vec<Node> {
     nodes
 }
 
-fn comments(s: &Schema, out: &mut Vec<String>) {
-    let mut add = |what: String, comment: &Option<String>| {
-        if let Some(comment) = comment {
-            out.push(format!("COMMENT ON {what} IS {}", literal(comment)));
-        }
-    };
+/// Everything that may have a comment, and the one it has.
+pub(crate) fn remarks(s: &Schema) -> Vec<(String, Option<String>)> {
+    let mut out = Vec::new();
+    let mut add = |what: String, comment: &Option<String>| out.push((what, comment.clone()));
     for x in &s.schemas {
         add(format!("SCHEMA {}", quote(&x.name)), &x.comment);
     }
@@ -619,15 +617,26 @@ fn comments(s: &Schema, out: &mut Vec<String>) {
             &x.comment,
         );
     }
+    out
 }
+
+fn comments(s: &Schema, out: &mut Vec<String>) {
+    for (what, comment) in remarks(s) {
+        if let Some(comment) = comment {
+            out.push(format!("COMMENT ON {what} IS {}", literal(&comment)));
+        }
+    }
+}
+
+const SETTINGS: [&str; 3] = [
+    "SET client_min_messages = warning",
+    "SET check_function_bodies = off",
+    "SET search_path = public",
+];
 
 /// What has to be done before anything else, and sequences that get their owners later.
 fn beginning(s: &Schema) -> (Vec<String>, Vec<String>) {
-    let mut out = vec![
-        "SET client_min_messages = warning".to_string(),
-        "SET check_function_bodies = off".into(),
-        "SET search_path = public".into(),
-    ];
+    let mut out = SETTINGS.map(str::to_string).to_vec();
     for x in s.schemas.iter().filter(|x| x.name != "public") {
         out.push(format!("CREATE SCHEMA {}", quote(&x.name)));
     }
@@ -788,6 +797,15 @@ impl Schema {
     /// The SQL that makes this schema in an empty database. drain never runs it by
     /// itself.
     pub fn to_sql(&self) -> String {
+        script(&self.statements())
+    }
+
+    /// The same for a database that has other things already: what is here is new in it.
+    pub(crate) fn pieces(&self) -> Vec<String> {
+        self.statements().split_off(SETTINGS.len())
+    }
+
+    fn statements(&self) -> Vec<String> {
         let (mut out, owned) = beginning(self);
         out.extend(ordered(nodes(self, true)));
         out.extend(owned);
@@ -799,7 +817,7 @@ impl Schema {
             out.extend(v.indexes.iter().map(|i| index(&v.name, i)));
         }
         out.extend(ending(self));
-        script(&out)
+        out
     }
 
     /// The same for a database that gets rows too. Only the views in `filled` are filled.

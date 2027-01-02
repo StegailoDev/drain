@@ -48,14 +48,14 @@ pub fn full(name: &Name) -> String {
 }
 
 /// What is in the archive, and how to ask for it.
-struct Source {
-    table: Table,
+pub(super) struct Source {
+    pub table: Table,
     /// In the encoding of the database.
-    query: Vec<u8>,
+    pub query: Vec<u8>,
     pages: i64,
 }
 
-fn level(settings: &Settings) -> Level {
+pub(super) fn level(settings: &Settings) -> Level {
     Level {
         zstd: match settings.compression() {
             Compress::Zstd(level) => level,
@@ -432,7 +432,7 @@ impl Postgres {
     }
 
     /// Opens all connections with the same view, and asks for everything but the rows.
-    fn prepare(&self, database: Option<&str>) -> Result<Ready<'_>> {
+    pub(super) fn prepare(&self, database: Option<&str>) -> Result<Ready<'_>> {
         let major = self.server()?.major();
         let mut talk = self.talk(database)?;
         let list = tables(major);
@@ -745,11 +745,11 @@ fn objects(index: &mut Index) -> Source {
     }
 }
 
-struct Ready<'a> {
+pub(super) struct Ready<'a> {
     talks: Vec<Talk<'a>>,
-    schema: Schema,
-    index: Index,
-    sources: Vec<Source>,
+    pub schema: Schema,
+    pub index: Index,
+    pub sources: Vec<Source>,
 }
 
 /// Which tables `table` and `exclude-table` mean.

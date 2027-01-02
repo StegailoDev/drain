@@ -318,9 +318,19 @@ pub fn backup(settings: &Settings, ctx: &Ctx) -> Result<Backup> {
     if settings.to.is_empty() {
         bail!(Usage, "say where the backup goes: to");
     }
-    let sealer = Sealer::from(settings)?;
     let source = source_of(settings)?;
     let engine = engine::open(&source, settings, settings.incremental, ctx)?;
+    backup_of(&*engine, &source, settings, ctx)
+}
+
+/// Stores what an engine says that a backup consists of.
+pub fn backup_of(
+    engine: &dyn Engine,
+    source: &Source,
+    settings: &Settings,
+    ctx: &Ctx,
+) -> Result<Backup> {
+    let sealer = Sealer::from(settings)?;
     let info = engine.info()?;
     let kind = info.kind.unwrap_or(source.kind);
     let mut parts = engine.parts()?;
@@ -392,14 +402,15 @@ pub fn backup(settings: &Settings, ctx: &Ctx) -> Result<Backup> {
         files: Vec::new(),
         stored: 0,
         encrypted: sealer.is_some(),
+        step: settings.step.clone(),
     };
     if let Some(e) = all_failed(&targets) {
         return Err(e);
     }
     let made = match settings.incremental {
-        true => dump_pieces(&*engine, &mut parts, &run, &mut targets, settings, ctx),
+        true => dump_pieces(engine, &mut parts, &run, &mut targets, settings, ctx),
         false => dump_files(
-            &*engine,
+            engine,
             &mut parts,
             &run,
             &mut targets,
@@ -780,8 +791,8 @@ fn read_parts(
 }
 
 /// An archive of the format `drain`, of which only parts are read.
-struct Opened {
-    archive: Archive,
+pub struct Opened {
+    pub archive: Archive,
     /// How many bytes of the file were read.
     read: Arc<AtomicU64>,
     /// Where it is, if it had to be fetched.
@@ -830,6 +841,37 @@ impl Opened {
 
 fn is_archive(run: &Run, n: usize) -> bool {
     !run.incremental && run.parts[n].format == "drain"
+}
+
+/// The archives of a place, for work that needs more than one of them.
+pub struct Shelf(Open);
+
+impl Shelf {
+    /// `#ID` at the end of the URL is of no importance here.
+    pub fn new(url: &str, settings: &Settings, ctx: &Ctx) -> Result<Self> {
+        let (url, _) = split_wanted(url);
+        Open::new(&url, false, settings, ctx).map(Self)
+    }
+
+    /// Those of a database that were made for something that begins with this, the newest
+    /// first: their names, and what comes then.
+    pub fn of_step(&self, source: &str, begin: &str) -> Vec<(String, String)> {
+        let runs = self.0.catalog.runs.iter().filter(|r| r.source == source);
+        let rest = |r: &Run| Some(r.step.as_deref()?.strip_prefix(begin)?.to_string());
+        runs.filter_map(|r| Some((r.label(), rest(r)?))).collect()
+    }
+
+    pub fn open(&self, label: &str, settings: &Settings) -> Result<Opened> {
+        let url = self.0.place.url();
+        let run = self.0.catalog.find(Some(label), url)?;
+        match (0..run.parts.len()).find(|n| is_archive(run, *n)) {
+            Some(n) => Opened::of(run, n, &self.0, settings),
+            None => bail!(
+                Conflict,
+                "{label} at {url} is no archive of the format drain"
+            ),
+        }
+    }
 }
 
 /// Reads what is left, and compares the size of all of it.

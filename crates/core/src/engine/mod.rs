@@ -11,6 +11,7 @@ use crate::archive::Archive;
 use crate::catalog::Part;
 use crate::error::{Result, bail};
 use crate::event::Ctx;
+use crate::migrate::Online;
 use crate::schema::Schema;
 use crate::settings::{Settings, Tools};
 use crate::source::{Kind, Source};
@@ -46,6 +47,11 @@ pub trait Engine {
     /// Reads the schema, and changes nothing.
     fn schema(&self) -> Result<Found> {
         bail!(Usage, "drain can read schemas of PostgreSQL only, so far")
+    }
+
+    /// For changes while programs use the database. Only one drain at a time gets it.
+    fn online(&self) -> Result<Box<dyn Online + '_>> {
+        bail!(Usage, "drain can migrate PostgreSQL only, so far")
     }
 
     /// The dumps that a backup consists of.

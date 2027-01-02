@@ -1,7 +1,10 @@
 //! PostgreSQL. The URL goes to its own programs almost as it is, so everything that
 //! libpq can do works: all kinds of TLS, several hosts, sockets, services, GSS.
 
+mod follow;
 mod load;
+mod log;
+mod online;
 mod schema;
 mod take;
 
@@ -12,6 +15,7 @@ use crate::catalog::Part;
 use crate::codec::broken;
 use crate::error::{Context, Result, bail, err};
 use crate::event::Ctx;
+use crate::migrate::Online;
 use crate::settings::Settings;
 use crate::source::{Kind, Source, encode};
 use crate::sys::{self, TempDir};
@@ -503,6 +507,10 @@ fn written_by(start: &[u8]) -> Option<Version> {
 }
 
 impl Engine for Postgres {
+    fn online(&self) -> Result<Box<dyn Online + '_>> {
+        Ok(Box::new(online::Live::new(self)?))
+    }
+
     fn info(&self) -> Result<Info> {
         let version = self.server()?.to_string();
         // Before 9.5, there was no way to find out.

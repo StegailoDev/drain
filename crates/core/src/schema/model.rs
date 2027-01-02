@@ -233,6 +233,13 @@ pub struct Table {
 }
 
 impl Table {
+    /// Whether one of its rules for rows, other than the primary key, has this name.
+    pub fn has_rule(&self, name: &str) -> bool {
+        self.uniques.iter().any(|k| k.name == name)
+            || self.checks.iter().any(|c| c.name == name)
+            || self.indexes.iter().any(|i| i.name == name)
+    }
+
     pub fn new(name: Name) -> Self {
         Self {
             name,

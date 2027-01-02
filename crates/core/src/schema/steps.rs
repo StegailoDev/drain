@@ -19,7 +19,7 @@ pub struct Step {
     pub from: String,
     pub to: String,
     pub tables: Vec<TableStep>,
-    /// What people have written themselves: `run`, `run after` and `undo`.
+    /// What people have written themselves: `run`, `run after`, `undo` and `done`.
     pub sections: Vec<Section>,
     /// About them.
     pub questions: Vec<String>,
@@ -43,7 +43,7 @@ pub struct Section {
     pub above: Vec<String>,
 }
 
-const SECTIONS: [&str; 3] = ["run", "run after", "undo"];
+const SECTIONS: [&str; 4] = ["run", "run after", "undo", "done"];
 
 /// A line about a table, or about one of its columns.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -229,7 +229,7 @@ impl Step {
                 continue;
             }
             let Some(word) = line.plain() else {
-                return Err(line.expected("step, from, to, table, run or undo"));
+                return Err(line.expected("step, from, to, table, run, undo or done"));
             };
             line.eat_word(word);
             if header && ["step", "from", "to"].contains(&word) {
@@ -252,9 +252,10 @@ impl Step {
                         above,
                     });
                 }
-                "run" | "undo" => {
+                "run" | "undo" | "done" => {
                     let kind = match word {
                         "undo" => SECTIONS[2],
+                        "done" => SECTIONS[3],
                         _ if line.eat_word("after") => SECTIONS[1],
                         _ => SECTIONS[0],
                     };
@@ -272,7 +273,7 @@ impl Step {
                 _ => {
                     let word = word.to_string();
                     return Err(line.error(format_args!(
-                        "expected step, from, to, table, run or undo, not {word}"
+                        "expected step, from, to, table, run, undo or done, not {word}"
                     )));
                 }
             }
@@ -403,7 +404,7 @@ fn holds(new: &Type, old: &Type) -> bool {
 }
 
 /// The words that a column may hold, if they are a list.
-fn words(s: &Schema, t: &Table, c: &Column) -> Option<Vec<String>> {
+pub fn words_of(s: &Schema, t: &Table, c: &Column) -> Option<Vec<String>> {
     if let Type::Named { name, .. } = c.ty.element() {
         return s.find_enum(name).map(|e| e.values.clone());
     }
@@ -565,7 +566,16 @@ pub fn derive(old: &Schema, new: &Schema, scope: &Scope, given: &Step) -> (Step,
         let rank = |t: &TableStep| (!t.name.is_public(), t.name.clone());
         rank(a).cmp(&rank(b))
     });
-    for section in step.sections.iter().filter(|s| s.kind != "undo") {
+    let has = |kind: &str| step.sections.iter().any(|s| s.kind == kind);
+    if step.from == step.to && (has("run") || has("run after")) && !has("done") {
+        // Nothing in the schema shows it.
+        step.questions.push(
+            "has it been done in a database already? Write a query below done: that says true \
+             then, such as SELECT NOT EXISTS (…)"
+                .into(),
+        );
+    }
+    for section in step.sections.iter().filter(|s| s.kind.starts_with("run")) {
         for insert in not_twice(&section.sql) {
             step.questions.push(format!(
                 "{}: {insert} … would bring its rows again after a way back and forth. \
@@ -640,7 +650,7 @@ fn columns(
     let maybe = |c: &Column| -> Vec<&str> {
         let like = fresh
             .iter()
-            .filter(|n| n.ty == c.ty && silent(n) && words(new, b, n) == words(old, a, c));
+            .filter(|n| n.ty == c.ty && silent(n) && words_of(new, b, n) == words_of(old, a, c));
         like.map(|n| n.name.as_str()).collect()
     };
     let open: Vec<&Column> = gone
@@ -725,8 +735,8 @@ fn change(
     let name = drn::word(&is.name, WORDS);
     let none = format!("If there are no such rows: {name}: none");
     let lost = || -> Option<Vec<String>> {
-        let mut lost = words(old, a, was)?;
-        let now = words(new, b, is)?;
+        let mut lost = words_of(old, a, was)?;
+        let now = words_of(new, b, is)?;
         lost.retain(|w| !now.contains(w));
         (!lost.is_empty()).then_some(lost)
     };

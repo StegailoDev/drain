@@ -1,0 +1,6 @@
+\set id random(1, :books)
+INSERT INTO books (name, price, state, junk, code) VALUES ('new', '7.50', NULL, 'x', left(md5(random()::text || clock_timestamp()), 20));
+UPDATE books SET price = '9.25', name = 'changed ' || name WHERE id = :id AND length(name) < 60;
+INSERT INTO visits (book) VALUES (:id);
+SELECT name, price, state, junk FROM books WHERE id = :id;
+SELECT count(*) FROM users WHERE id = :id % 1000;

@@ -108,6 +108,22 @@ pub fn names(sql: &str) -> Vec<String> {
     tokens(sql).iter().filter_map(Token::name).collect()
 }
 
+/// The same, also of SQL within texts, as in the body of a function.
+pub fn all_names(sql: &str) -> Vec<String> {
+    let mut all = Vec::new();
+    for token in tokens(sql) {
+        all.extend(token.name());
+        if token.kind == Kind::Text {
+            let quote = dollar(token.text).map_or(1, str::len);
+            let inner = token
+                .text
+                .get(quote..token.text.len().saturating_sub(quote));
+            all.extend(all_names(inner.unwrap_or_default()));
+        }
+    }
+    all
+}
+
 /// The function that an expression consists of.
 pub fn function_of(sql: &str) -> Option<&str> {
     let list: Vec<_> = solid(sql);

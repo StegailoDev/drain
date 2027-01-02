@@ -13,6 +13,8 @@ drain: database backups with one command
   drain init    DATABASE            write its schema into schema.drn
   drain diff    A B                 compare two schemas
   drain schema derive-steps         write down what a change of schema.drn does to the rows
+  drain migrate DATABASE PLACE      go the next step while programs work; finish ends it
+  drain rollback DATABASE PLACE     and back
   drain generate DATABASE --orm X   code for drizzle, prisma, sqlalchemy, gorm, sqlx
 
 DATABASE is postgres://, mysql://, mariadb://, mongodb://, redis://, valkey:// or an
@@ -44,6 +46,12 @@ Usage:
   drain schema derive-steps         write the step from the schema in Git to the one that is
                                     there now: what becomes of the rows
   drain generate SOURCE --orm NAME  make code from the schema of a database or file
+  drain migrate DATABASE PLACE      go the next step: a backup, then the old and the new form
+                                    side by side, while programs work
+  drain finish  DATABASE PLACE      remove the form that is not needed any more
+  drain rollback DATABASE PLACE     undo the last step, also after finish
+  drain rehearse ARCHIVE TARGET     restore it into a test database, migrate, go back, and
+                                    compare
   drain tools                       show which pg_dump, mysqldump, … are there
   drain tools   ENGINE[:VERSION]…   get them before they are needed: postgres:16 mysql
   drain keygen  [FILE]              make a pair of keys for --encrypt-to
@@ -100,6 +108,7 @@ What is kept (without these, everything is):
       --keep-for TIME      all that are not older than 30d, 12w, 1y
   -n, --dry-run            prune: only show what would be removed
                            derive-steps: only print the step
+                           migrate, finish, rollback: only tell what would be done
                            update: only tell whether there is a newer version
 
 Schemas (PostgreSQL only):
@@ -113,9 +122,19 @@ Schemas (PostgreSQL only):
       --check              generate, derive-steps: write nothing; exit status 3 if a file is
                            out of date or a question is open
 
+Migrations (PostgreSQL only), with --schema and --steps as above:
+      --max-wait TIME      how long others may have to wait for one piece, such as 800ms
+                           (default 5s)
+      --give-up TIME       how long to look for a moment for such a piece (default 10m)
+      --finish             migrate, rollback: do not stop while both forms are there
+      --set-aside          take out rows that do not fit; the backup has them
+      --schema-only        rehearse: no rows
+      --exclude-table NAME rehearse: do not compare this one (*)
+
 How it is done:
       --replace            restore over data that is there; generate, export: over a file;
-                           init: bring the files up to date, comments stay
+                           init: bring the files up to date, comments stay;
+                           rehearse: empty the test database
       --jobs N             parallel connections, where the tools can do that
       --timeout TIME       give up after 90s, 10m, 2h
       --retries N          for lost connections to the place (default 3)

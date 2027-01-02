@@ -1,0 +1,5 @@
+table people
+  from users
+
+run after:
+  INSERT INTO tags SELECT id, state FROM books ON CONFLICT DO NOTHING;

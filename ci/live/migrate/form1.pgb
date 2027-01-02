@@ -1,0 +1,6 @@
+-- It can read and write the price as text too: until the step is finished, it is one.
+\set id random(1, :books)
+INSERT INTO books (title, price, owner, state, junk, code) VALUES ('newer', '8.5', 1 + :id % 10, 'used', 'y', left(md5(random()::text || clock_timestamp()), 20));
+UPDATE books SET price = '11.25', title = 'changed ' || title WHERE id = :id AND length(title) < 60;
+INSERT INTO visits (book) VALUES (:id);
+SELECT title, price, owner, junk FROM books WHERE id = :id;

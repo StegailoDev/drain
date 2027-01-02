@@ -1,0 +1,6 @@
+table books
+  junk: drop
+  state: up 'old'
+
+table visits
+  drop

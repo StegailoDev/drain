@@ -4,6 +4,7 @@ use crate::catalog::{Part, Run};
 use crate::code::Limit;
 use crate::code::jobs::Generated;
 use crate::jobs::{Backup, Check, Exported, Pruned, Restored, Verified};
+use crate::migrate::work::{Gone, Migrated, Rehearsed};
 use crate::schema::Change;
 use crate::schema::derive::Derived;
 use crate::schema::jobs::{Diff, Init};
@@ -141,6 +142,51 @@ impl Derived {
             "to": self.to,
             "questions": self.questions,
             "changed": self.changed,
+        })
+        .to_string()
+    }
+}
+
+impl Gone {
+    fn as_json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "back": self.back,
+            "finished": self.finished,
+            "dropped": self.dropped,
+        })
+    }
+}
+
+impl Migrated {
+    fn as_json(&self) -> Value {
+        json!({
+            "database": self.database,
+            "steps": self.steps.iter().map(Gone::as_json).collect::<Vec<_>>(),
+            "waiting": self.waiting,
+            "open": self.open,
+            "archives": self.archives,
+            "longest_wait_s": self.longest.as_secs_f64(),
+            "elapsed_s": self.elapsed.as_secs_f64(),
+        })
+    }
+
+    pub fn to_json(&self) -> String {
+        self.as_json().to_string()
+    }
+}
+
+impl Rehearsed {
+    pub fn to_json(&self) -> String {
+        json!({
+            "same": self.is_same(),
+            "archive": self.archive,
+            "forward": self.forward.as_json(),
+            "back": self.back.as_json(),
+            "tables": self.tables,
+            "rows": self.rows,
+            "different": self.different,
+            "elapsed_s": self.elapsed.as_secs_f64(),
         })
         .to_string()
     }

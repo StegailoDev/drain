@@ -129,6 +129,19 @@ impl Ctx {
         Ok(())
     }
 
+    /// Waits, unless the job has to stop.
+    pub fn pause(&self, time: Duration) -> Result<()> {
+        let until = Instant::now() + time;
+        loop {
+            self.check()?;
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(());
+            }
+            std::thread::sleep(left.min(Duration::from_millis(100)));
+        }
+    }
+
     /// Counts bytes, and fails if the job has to stop.
     pub fn advance(&self, bytes: usize) -> Result<()> {
         let done = self.progress.bytes.fetch_add(bytes as u64, Relaxed) + bytes as u64;

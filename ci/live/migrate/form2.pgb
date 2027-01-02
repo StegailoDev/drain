@@ -1,0 +1,5 @@
+\set id random(1, :books)
+INSERT INTO books (title, price, owner, code) VALUES ('newest', 9.5, 1 + :id % 10, left(md5(random()::text || clock_timestamp()), 20));
+UPDATE books SET price = price + 1, state = 'sold' WHERE id = :id;
+SELECT title, price, owner, state FROM books WHERE id = :id;
+UPDATE users SET name = 'somebody' WHERE id = 1 + :id % 1000;

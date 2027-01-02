@@ -4,8 +4,8 @@
 use crate::Failure;
 use crate::update::Update;
 use drain::{
-    Backup, Check, Derived, Diff, Event, Exported, Generated, Init, Pruned, Restored, Run, Tool,
-    Verified,
+    Backup, Check, Derived, Diff, Event, Exported, Generated, Init, Migrated, Pruned, Rehearsed,
+    Restored, Run, Tool, Verified,
 };
 use serde_json::json;
 use std::fmt::Write as _;
@@ -209,7 +209,7 @@ impl Ui {
                 if r.incremental { "incremental" } else { "full" }.into(),
                 human(r.size()),
                 human(r.stored),
-                if r.encrypted { "encrypted" } else { "" }.into(),
+                about(r),
             ]);
         }
         print_table(&rows);
@@ -338,6 +338,86 @@ impl Ui {
         });
     }
 
+    pub fn migrated(&self, command: &str, m: &Migrated, dry_run: bool) {
+        self.result(command, &m.to_json(), || {
+            let mut text = String::new();
+            for step in &m.steps {
+                let what = match (dry_run, step.back, step.finished) {
+                    (true, true, _) => "would be undone",
+                    (true, false, _) => "would be done",
+                    (_, true, true) => "undone",
+                    (_, true, false) => "the old form is back, next to the new one",
+                    (_, false, true) => "done",
+                    (_, false, false) => "both forms are there",
+                };
+                let _ = write!(text, "{}: {what}", step.name);
+                if !step.dropped.is_empty() {
+                    let _ = write!(text, ", without {}", step.dropped.join(", "));
+                }
+                text.push('\n');
+            }
+            if m.steps.is_empty() && m.waiting.is_none() {
+                text += "nothing to do: the database has gone all steps\n";
+            }
+            if let (Some(step), false) = (&m.waiting, dry_run) {
+                let _ = writeln!(
+                    text,
+                    "{step} waits for drain finish, when no program needs the other form any more; drain rollback goes back"
+                );
+            }
+            if m.open > 0 && !dry_run {
+                let s = if m.open == 1 { "" } else { "s" };
+                let _ = writeln!(text, "{} more step{s} to go: drain migrate", m.open);
+            }
+            for archive in &m.archives {
+                let _ = writeln!(text, "  backup {archive}");
+            }
+            if !dry_run && !m.steps.is_empty() {
+                let _ = writeln!(
+                    text,
+                    "  {}, nobody had to wait longer than {}",
+                    time(m.elapsed),
+                    time(m.longest)
+                );
+            }
+            text
+        });
+    }
+
+    pub fn rehearsed(&self, r: &Rehearsed) {
+        self.result("rehearse", &r.to_json(), || {
+            let (n, rows) = (r.forward.steps.len(), r.rows);
+            let s = if n == 1 { "" } else { "s" };
+            let mut text = format!(
+                "{}: {n} step{s} there in {}, back in {}, and there again\n",
+                r.archive,
+                time(r.forward.elapsed),
+                time(r.back.elapsed)
+            );
+            let _ = writeln!(
+                text,
+                "nobody would have had to wait longer than {}",
+                time(r.forward.longest.max(r.back.longest))
+            );
+            match r.is_same() {
+                true => {
+                    let _ = write!(
+                        text,
+                        "{rows} rows in {} tables are what they were",
+                        r.tables
+                    );
+                }
+                false => {
+                    text += "not the same after the way back:";
+                    for what in &r.different {
+                        let _ = write!(text, "\n  {what}");
+                    }
+                }
+            }
+            text
+        });
+    }
+
     /// Lines as in a patch: what has to go, and what has to come.
     pub fn compared(&self, d: &Diff) {
         self.result("diff", &d.to_json(), || {
@@ -400,6 +480,20 @@ impl Ui {
         let json = json!({ "public": public, "private": private });
         self.result("keygen", &json.to_string(), || public.to_string());
     }
+}
+
+/// "encrypted, before 0003-add-owner"
+fn about(r: &Run) -> String {
+    let mut all = Vec::new();
+    all.extend(r.encrypted.then(|| "encrypted".to_string()));
+    let words: Vec<&str> = r.step.iter().flat_map(|s| s.split(' ')).collect();
+    if let [step, _, _, kind] = words[..] {
+        all.push(match kind {
+            "before" | "after" => format!("{kind} {step}"),
+            _ => format!("for {step}"),
+        });
+    }
+    all.join(", ")
 }
 
 fn backups(n: usize) -> String {
