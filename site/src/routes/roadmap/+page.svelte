@@ -1,5 +1,6 @@
 <script>
 	import { resolve } from '$app/paths';
+	import Flow from '#lib/Flow.svelte';
 	import Migrations from '#lib/Migrations.svelte';
 	import Seo from '#lib/Seo.svelte';
 	import { REPO, SITE } from '#lib/site.js';
@@ -35,22 +36,27 @@
 	];
 
 	const WAYS_BACK = [
+		['A step fails or takes too long', 'PostgreSQL undoes it. The old column was never touched, and your program goes on.', 'Nothing'],
 		[
-			'The migration fails',
-			'In place, PostgreSQL undoes the transaction. As a clone, the clone is dropped, and the old database was never changed.',
-			'Nothing'
+			'The new release is wrong',
+			'The old release still works, as both columns are in step. drain rollback removes the new one.',
+			'Nothing that the old column can hold. The rest is put into an archive first'
 		],
 		[
-			'It was wrong, and new rows have come',
-			'The rollback plan runs the expressions for the way back. Values of dropped columns come from the archive, by primary key.',
-			'Only values that the old schema cannot hold. They are counted first'
-		],
-		[
-			'It was wrong, after a switch to a clone',
-			'drain switches back to the old database, which has followed all the time.',
+			'You have finished already',
+			'The old column is made again. down fills it from the rows as they are now, and dropped values come from the archive, by primary key.',
 			'The same'
 		],
-		['Nothing else helps', 'The archive is restored as a whole.', 'All that was written since the backup']
+		['Nothing else helps', 'The archive is restored as a whole.', 'What was written since the backup']
+	];
+
+	const WORDS = [
+		['?', 'may be empty; everything else may not'],
+		['free | pro | team', 'one of these words'],
+		['[str]', 'a list'],
+		['-> users', 'belongs to a row of users'],
+		['= now', 'if nothing else is given'],
+		['pg.tsvector', 'a type that only PostgreSQL has']
 	];
 
 	const FIRST = [
@@ -74,8 +80,8 @@
 </script>
 
 <Seo
-	title="Roadmap: database migrations with backup and rollback · drain"
-	description="The plan for drain 0.2 to 0.6: schema-first PostgreSQL migrations with a tested rollback, a small binary backup format, clones for large databases, and code for ORMs."
+	title="Roadmap: migrations without downtime, with rollback · drain"
+	description="The plan for drain 0.2 to 0.6: PostgreSQL migrations without downtime, each with a backup and a tested way back, a readable schema format, and code for your ORM."
 	data={ABOUT}
 />
 
@@ -84,14 +90,33 @@
 		<h1>Migrations that begin with a backup</h1>
 		<div>
 			<p class="lead">
-				Today drain makes, checks and restores backups. In the next five versions it shall learn what is in them:
-				the schema. Then it can change a database, bring it back, and carry it into another one.
+				Today drain makes, checks and restores backups. In the next five versions it shall learn to change a
+				database while it is in use, and to bring every row back if the change was wrong.
 			</p>
 			<p class="status">
 				<b>This is a plan.</b> Nothing on this page can be used yet, names may change, and there are no dates. What
 				works today is in the <a href={resolve('/docs/[slug]', { slug: 'getting-started' }) + '/'}>documentation</a>.
 			</p>
 		</div>
+	</section>
+
+	<section aria-labelledby="flow">
+		<h2 id="flow">Backup, migrate, go on working</h2>
+		<p class="lead">
+			One column becomes another, in a table of any size. Your program waits twice for a moment, and never longer than
+			five seconds.
+		</p>
+		<div class="figure"><Flow /></div>
+	</section>
+
+	<section aria-labelledby="ways">
+		<h2 id="ways">Next to how it is done today</h2>
+		<p class="lead">
+			Most ways make you choose: a simple migration, a short pause, or a way back that keeps what users have written
+			since. Expand and contract gives you the last two, but takes scripts and several releases. drain shall do that
+			work from one plan.
+		</p>
+		<div class="figure"><Migrations /></div>
 	</section>
 
 	<section aria-labelledby="versions">
@@ -116,13 +141,20 @@
 		</ol>
 	</section>
 
-	<section aria-labelledby="ways">
-		<h2 id="ways">How databases are migrated today</h2>
-		<p class="lead">
-			Most ways make you choose: a simple migration, a short pause, or a way back that keeps what users have written
-			since.
-		</p>
-		<div class="figure"><Migrations /></div>
+	<section class="split" aria-labelledby="format">
+		<div>
+			<h2 id="format">A schema you can read aloud</h2>
+			<p>
+				<code>schema.drn</code> is not SQL in other clothes. A table is a name, a column is a line, and what belongs
+				together is indented. No brackets around tables, no quotes, no types in capitals.
+			</p>
+			<dl class="words">
+				{#each WORDS as [word, meaning] (word)}
+					<div><dt><code>{word}</code></dt><dd>{meaning}</dd></div>
+				{/each}
+			</dl>
+		</div>
+		{@html data.code.schema}
 	</section>
 
 	<section aria-labelledby="cycle">
@@ -133,28 +165,26 @@
 		</p>
 		<div class="steps">
 			<article>
-				<h3>1 January: the project begins</h3>
+				<h3>Say what becomes of the values</h3>
 				<p>
-					<code>drain init</code> reads the database and writes <code>schema.drn</code>. It goes into Git, next to
-					your code. On 7 January, you change it. <code>was</code> says that this is the same column with a new name.
-					drain never guesses that.
+					Nobody can guess how an address becomes a list, drain neither. So you write it below the column:
+					<code>up</code> for the way there, <code>down</code> for the way back. Without both, there is no plan.
 				</p>
-				{@html data.code.schema}
+				{@html data.code.change}
 			</article>
 			<article>
-				<h3>7 January: the plan</h3>
+				<h3>Read the plan</h3>
 				<p>
-					<code>drain plan</code> writes the way there and the way back. For the new type, you say how values
-					change: an empty array, and the old address as its first element. What would be lost is a comment until
-					somebody allows it.
+					<code>drain plan</code> moves both lines into a file of their own, so the schema stays clean. It adds what
+					you may have missed. What would be dropped is a comment until somebody allows it.
 				</p>
 				{@html data.code.plan}
 			</article>
 			<article>
-				<h3>Review, merge, run</h3>
+				<h3>Try it, run it, finish it</h3>
 				<p>
-					CI restores the newest archive into an empty database, migrates it, goes back, and compares. If production
-					data must not be there, it uses only the schema. After the merge, the same plan runs for real.
+					In CI, <code>rehearse</code> restores the newest archive, takes every row there and back, and compares. If
+					production data must not be there, it uses only the schema. Then the same plan runs for real.
 				</p>
 				{@html data.code.ci}
 			</article>
@@ -169,6 +199,33 @@
 		</div>
 	</section>
 
+	<section aria-labelledby="code">
+		<h2 id="code">Code of your own, where one line is not enough</h2>
+		<p class="lead">
+			drain finds the way for simple changes itself, such as a new name or a larger number. For all others, there are
+			three ways to write it.
+		</p>
+		<div class="steps three">
+			<article>
+				<h3>A line</h3>
+				<p>Short expressions that work the same in every database. Lists begin at 0.</p>
+				<pre><code>up:   user_emails = [email]
+        if email else []
+down: email = user_emails[0]</code></pre>
+			</article>
+			<article>
+				<h3>SQL</h3>
+				<p>Everything that your database can do, also with functions of your own.</p>
+				{@html data.code.sql}
+			</article>
+			<article>
+				<h3>A program</h3>
+				<p>In any language: rows come in, rows go out. From 0.5 on, as it needs a clone.</p>
+				{@html data.code.program}
+			</article>
+		</div>
+	</section>
+
 	<section class="split" aria-labelledby="archive">
 		<div>
 			<h2 id="archive">Names once, then only values</h2>
@@ -178,8 +235,8 @@
 				single bits, a handful of repeated words as small numbers.
 			</p>
 			<p>
-				Similar values lie next to each other, and zstd finds more to shorten. <code>--compress max</code> will use its
-				highest level. That takes long, so it is for archives you keep, and not the default.
+				Similar values lie next to each other, and zstd finds more to shorten. For archives you keep,
+				<code>--compress max</code> will use level 19. In our experiment, level 22 saved nothing more.
 			</p>
 			<p>
 				Each block has its own checksum and is found through an index at the end. Encryption stays that of age.
@@ -211,8 +268,23 @@
 			<div>
 				<dt>Where are we?</dt>
 				<dd>
-					drain computes a fingerprint of the schema. Every plan names the one before it and the one after it. If the
-					database has neither, somebody has changed it by hand, and drain stops and shows the difference.
+					drain computes a fingerprint of the schema. From the plan, it knows those before, during and after the
+					migration. If the database has none of them, somebody has changed it by hand, and drain stops and shows the
+					difference.
+				</dd>
+			</div>
+			<div>
+				<dt>What is there meanwhile?</dt>
+				<dd>
+					The new column, and a trigger that keeps it in step with the old one. Every write costs a little more until
+					<code>drain finish</code> removes the trigger.
+				</dd>
+			</div>
+			<div>
+				<dt>What if an old release changes the address?</dt>
+				<dd>
+					Then <code>up</code> runs again, and a second address would be gone. drain finds such cases and asks for a line
+					that keeps it: <code>[email] + user_emails[1:]</code>.
 				</dd>
 			</div>
 			<div>
@@ -238,7 +310,7 @@
 
 	<section aria-labelledby="back">
 		<h2 id="back">Four ways back, and their price</h2>
-		<p class="lead">“Roll back” can mean very different things. drain takes the first one that fits, and tells the price before.</p>
+		<p class="lead"><code>down</code> works on the rows as they are now, not as they were. So what users have written since stays.</p>
 		<div class="table">
 			<table>
 				<thead><tr><th>What has happened</th><th>What drain will do</th><th>What you lose</th></tr></thead>
@@ -253,10 +325,10 @@
 
 	<section class="split" aria-labelledby="clone">
 		<div>
-			<h2 id="clone">A terabyte, while it is in use</h2>
+			<h2 id="clone">A whole terabyte, while it is in use</h2>
 			<p>
-				Changing the type of a column usually makes PostgreSQL write the whole table anew, and nobody can use it
-				meanwhile. For large tables, drain will build a second database instead, such as <code>shop_clone</code>.
+				If most tables change, or the database moves to another server or a new version of PostgreSQL, drain will build a
+				second one next to it, such as <code>shop_clone</code>.
 			</p>
 			<p>
 				It needs <code>wal_level=logical</code>, a primary key for every table, room for the copy, and rights that
@@ -267,11 +339,11 @@
 		</div>
 		<ol class="clone">
 			<li><b>Mark a moment.</b> A replication slot and a snapshot begin at exactly the same point.</li>
-			<li><b>Copy.</b> Rows go through the expressions of the plan. Indexes and foreign keys come afterwards.</li>
+			<li><b>Copy.</b> Rows go through <code>up</code>. Indexes and foreign keys come afterwards.</li>
 			<li><b>Follow.</b> What has changed since that moment goes the same way.</li>
 			<li><b>Compare.</b> Rows are counted and their checksums compared on both sides.</li>
-			<li><b>Switch.</b> Writes wait, the last changes arrive, sequences are set, the databases change names.</li>
-			<li><b>Keep the way back.</b> New rows flow into the old database until <code>drain finish</code>.</li>
+			<li><b>Switch.</b> Writes wait, five seconds at most, until the last changes are there. Then the databases change names.</li>
+			<li><b>Keep the way back.</b> New rows go through <code>down</code> into the old database until <code>drain finish</code>.</li>
 		</ol>
 	</section>
 
@@ -464,6 +536,23 @@
 	.steps p {
 		margin-block: 6px 16px;
 		color: var(--soft);
+	}
+	.three {
+		grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) minmax(0, 5fr);
+	}
+	.words {
+		margin-top: 20px;
+	}
+	.words div {
+		display: grid;
+		grid-template-columns: 170px minmax(0, 1fr);
+		padding-block: 8px;
+	}
+	.words dd {
+		margin: 0;
+	}
+	.words code {
+		font-weight: 500;
 	}
 	.split p {
 		margin-top: 14px;

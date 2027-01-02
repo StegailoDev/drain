@@ -3,52 +3,90 @@ import { VERSIONS } from '#lib/roadmap.js';
 
 const CODE = {
 	schema: [
+		'yaml',
+		`users
+  id: int key auto
+  email: str? unique
+  phone: str?
+  plan: free | pro | team = free
+  created: time = now
+
+orders
+  id: int key auto
+  user: -> users
+  total: decimal(12, 2)
+  tags: [str]
+  created: time = now
+  index: user, created`
+	],
+	change: [
 		'diff',
-		` table users {
-   id           bigint       identity primary key
--  email        text?        unique
-+  user_emails  text[]       was email
-   plan         plan         = 'free'
--  phone        text?
-   created_at   timestamptz  = now()
- }`
+		` users
+   id: int key auto
+-  email: str? unique
+-  phone: str?
++  user_emails: [str] was email
++    up:   user_emails = [email] if email else []
++    down: email = user_emails[0]
+   plan: free | pro | team = free
+   created: time = now`
 	],
 	plan: [
-		'ini',
-		`migration 0001 emails
-before 7c1e90ab
-after  b04a5f2d
+		'yaml',
+		`migration: 0001 emails
+schema: 7c1e90ab -> b04a5f2d
 
-change users.email to user_emails text[]
-  up    case when email is null then '{}'
-             else array[email] end
-  down  user_emails[1]
+users
+  email: str? -> user_emails: [str]
+    up:   user_emails = [email] if email else []
+    down: email = user_emails[0]
 
-# email was unique. In an array, nothing keeps
-# single addresses unique. Is that what you want?
+  # email was unique. Nothing keeps single
+  # addresses in a list unique. Is that right?
 
-# 12,408 rows have a phone. Remove the # to allow it:
-# drop users.phone`
+  # 12,408 rows have a phone. Its way back is the
+  # archive. Remove the # to allow it:
+  # drop: phone`
+	],
+	sql: [
+		'yaml',
+		`users
+  name: str was first, last
+    up: sql
+      concat_ws(' ', first, last)
+    down: sql
+      first = split_part(name, ' ', 1),
+      last = substring(name from ' (.*)')`
+	],
+	program: [
+		'yaml',
+		`photos
+  blurhash: str
+    up: run ./blurhash.py
+    down: nothing`
 	],
 	files: [
 		'text',
-		`schema.drn                    what the database should be
-migrations/0001-emails.drn    there and back, reviewed like code
+		`schema.drn                  what the database should be
+migrations/0001-emails.drn  up and down, for review
 
 s3://backups/shop/
-  backup-0001.drain           made just before migration 0001
-    schema.drn                names, types, keys, indexes
-    data.drn                  nothing but values`
+  backup-0001.drain         made before migration 0001
+    schema.drn              names, types, keys, indexes
+    data.drn                nothing but values`
 	],
 	ci: [
 		'sh',
-		`# For every pull request: there and back, on a copy
-drain rehearse s3://backups/shop postgres://ci@localhost/test
+		`# For every pull request: up, down and compare, on a copy
+drain rehearse s3://backups/shop env:TEST_URL
 
-# After the merge: backup, migration, comparison
+# After the merge: backup, then old and new side by side
 drain migrate env:DATABASE_URL s3://backups/shop
 
-# If you have changed your mind
+# Your new release works: the old column goes
+drain finish env:DATABASE_URL s3://backups/shop
+
+# Or it is not: back, with all rows written since
 drain rollback env:DATABASE_URL s3://backups/shop`
 	]
 };
@@ -59,24 +97,24 @@ const FAQ = [
 		'No. This page is a plan. Today drain makes, checks and restores backups. Names of commands and files may still change, and there are no dates.'
 	],
 	[
-		'Will drain become an ORM?',
-		'No. It has no queries and no objects for your program. It writes code for the ORM or client that you use, and it does not hide the types of your database behind its own.'
-	],
-	[
 		'Can every migration be rolled back?',
-		'To the state before it, yes, as long as the archive exists. To keep what was written since then as well, every change needs an expression for the way back. If the old schema has no room for a value, such as a second address, drain counts these rows and asks you to decide before it starts.'
+		'Yes, and with the rows that were written since. Every change has two lines: up, such as user_emails = [email], and down, such as email = user_emails[0]. drain does not accept one without the other. What the old schema has no room for, such as a second address, is stored in an archive before drain goes back, and you see beforehand how many rows that are.'
 	],
 	[
-		'Is the switch to a clone free of downtime?',
-		'Not entirely. Writes wait while the last changes arrive and the databases change their names. The goal is seconds. If you need none at all, expand and contract in several releases of your program is still the way.'
+		'How long does my program have to wait?',
+		'Five seconds at most, each time drain needs a lock, and you can allow less. It is a limit and not a hope: if PostgreSQL does not give the lock in time, or the step takes longer, it is undone, your program goes on, and drain tries again. Backup, filling and comparing need no stop at all.'
 	],
 	[
-		'Do I have to use the new archive?',
-		'No. Backups as ordinary dumps of pg_dump, mysqldump and mongodump stay, and stay the default. The archive will be there for those who want small files, single tables or another database.'
+		'What if a change needs more than one line?',
+		'Then up and down can be SQL of any length. From 0.5 on, when drain copies into a second database, they can also be a program in any language that gets rows and returns rows.'
+	],
+	[
+		'Will drain become an ORM?',
+		'No. It has no queries and no objects for your program. It writes code for the ORM or client that you use.'
 	],
 	[
 		'How is this different from Atlas, Alembic or Prisma Migrate?',
-		'They change the schema and leave the backup to you. drain begins with the backup: the same file that describes the schema describes the data in the archive, so a migration can bring old values back. It also keeps no table with a history in your database.'
+		'They change the schema and leave backup, old rows and the pause to you. drain begins with the backup, moves the rows while your program runs, and knows from the first day how they come back. It also keeps no table with a history in your database.'
 	]
 ];
 

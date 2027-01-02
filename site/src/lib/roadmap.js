@@ -3,15 +3,15 @@ export const VERSIONS = [
 	{
 		version: '0.2',
 		title: 'A schema that drain can read',
-		text: 'drain reads the schema of a PostgreSQL database and writes it into a file, schema.drn, that people can read and change. The same knowledge becomes code for your program.',
+		text: 'drain reads the schema of a PostgreSQL database and writes it into schema.drn, a short file that reads like a list. The same knowledge becomes code for your program.',
 		commands: ['drain init', 'drain diff', 'drain generate'],
 		points: [
 			'init writes schema.drn from a database that exists, so nobody starts from an empty file',
 			'diff compares two of anything: a file, a database, later also an archive',
 			'generate writes models for Drizzle, Prisma, SQLAlchemy, GORM and sqlx, from the file or straight from a database URL',
-			'what drain does not understand stays in the file as SQL, and drain says so'
+			'what the format has no word for stays in the file as SQL, and drain says so'
 		],
-		done: 'A database made from the generated code has the same schema as the original.'
+		done: 'A database made from the file, or from the generated code, has the same schema as the original.'
 	},
 	{
 		version: '0.3',
@@ -20,34 +20,35 @@ export const VERSIONS = [
 		commands: ['drain backup --format drain', 'drain export'],
 		points: [
 			'one table, or some columns of it, can be restored without reading the rest of the archive',
+			'compressed with zstd up to level 19; higher ones took several times as long and saved next to nothing',
 			'checksums for every block, and the number of rows for every table',
-			'export turns an archive into plain SQL, and the format is described in public',
-			'incremental backups work with it, as with all other formats'
+			'export turns an archive into plain SQL, and the format is described in public'
 		],
 		done: 'Every type of PostgreSQL comes back bit by bit, and archives are smaller than compressed dumps of the same data.'
 	},
 	{
 		version: '0.4',
-		title: 'Migrations with a way back',
-		text: 'Change schema.drn, and drain plans the migration, tries it on a copy, makes a backup, runs it in one transaction, and compares the result with the file before it commits.',
-		commands: ['drain plan', 'drain rehearse', 'drain migrate', 'drain rollback'],
+		title: 'Migrations without a stop, there and back',
+		text: 'drain makes a backup, puts the new form of the data next to the old one, and keeps both in step while your program runs. Every change says how values go there and how they come back.',
+		commands: ['drain plan', 'drain rehearse', 'drain migrate', 'drain rollback', 'drain finish'],
 		points: [
-			'the way back is planned and tried together with the migration, not after it has failed',
+			'no lock is held longer than five seconds, or as long as you allow; otherwise that step is undone and tried again later',
+			'up and down for every change, as one line, as SQL, or both found by drain when they are obvious',
+			'the old and the new release of your program work at the same time',
 			'columns and tables are only dropped if a person has allowed each one in the plan',
-			'no tables of drain in your database',
-			'made for CI: exit codes, JSON, and no questions'
+			'no tables of drain in your database'
 		],
-		done: 'In tests that stop drain at every step, the database is always in the old or in the new state, never between them.'
+		done: 'Under constant load, no write waits longer than the limit, and every row survives the way there and back.'
 	},
 	{
 		version: '0.5',
-		title: 'Large databases, short pauses',
-		text: 'For terabytes, drain fills a second database that has the new schema already, while the old one is in use. Then it switches, and the old one keeps following for as long as you want a way back.',
+		title: 'The whole database at once',
+		text: 'For changes all over the schema, a new server or a new version of PostgreSQL, drain fills a second database while the first is in use, and then switches.',
 		commands: ['drain migrate --clone', 'drain rollback', 'drain finish'],
 		points: [
-			'every row goes through the same expressions as in a small migration',
+			'the same up and down as in a small migration, or a program of your own in any language',
 			'an interrupted copy goes on where it stopped',
-			'both databases are compared before the switch',
+			'both databases are compared before the switch, and the old one keeps following after it',
 			'drain checks space, rights and settings first, and stops before the server’s disk is full'
 		],
 		done: 'A switch there and back under constant load, without a lost or doubled row.'

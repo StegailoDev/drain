@@ -5,7 +5,42 @@
 	/** [label, width, what happens, whether writes wait] */
 	const WAYS = [
 		{
+			name: 'drain',
+			note: 'planned for 0.4',
+			ours: true,
+			pause: '5 seconds at most',
+			parts: [
+				['Backup', 24, 'drain stores an archive with schema and data. The program works meanwhile.'],
+				['', 1.2, 'The new column and a trigger are added. If that takes longer than five seconds, it is undone and tried again later.', true],
+				['Fill old rows', 25, 'Old rows get their new values with up, a few at a time. The program works meanwhile.'],
+				['Old and new in step', 37, 'What is written to one column is written to the other, with up and down. Old and new releases of the program work at the same time.'],
+				['', 1.2, 'You say finish: the trigger and the old column go. Its values are in the archive.', true],
+				['', 11.6, 'Also now, rollback brings the old form back, with down and the archive. New rows stay.']
+			],
+			back: [25.2, 100],
+			wait: '5 seconds at most, and you can allow less',
+			needs: 'Room for an archive and the new column',
+			after: 'down brings all rows back, new ones too'
+		},
+		{
+			name: 'drain, as a clone',
+			note: 'planned for 0.5',
+			ours: true,
+			pause: '5 seconds at most',
+			parts: [
+				['Copy in the new form', 42, 'Every row goes through up into a second database that has the new schema already. The program works meanwhile.'],
+				['Follow, compare', 20, 'Changes of the old database go the same way. Then drain compares both.'],
+				['', 1.2, 'Writes wait for the last changes. If these do not arrive within five seconds, the program goes on with the old database, and drain tries again later.', true],
+				['The old one follows', 36.8, 'New rows go through down into the old database, so you can switch back at any time.']
+			],
+			back: [63.2, 100],
+			wait: '5 seconds at most; connections are opened anew',
+			needs: 'Room for a second database; logical replication',
+			after: 'Switch back; new rows are there already'
+		},
+		{
 			name: 'Just run the SQL',
+			pause: 'as long as the change',
 			note: 'no backup',
 			parts: [
 				['', 30, 'The program works as usual. Nobody has made a backup.'],
@@ -18,6 +53,7 @@
 		},
 		{
 			name: 'Stop, dump, migrate',
+			pause: 'backup and change',
 			note: 'backup, downtime',
 			parts: [
 				['', 12, 'The program works as usual.'],
@@ -33,6 +69,7 @@
 		},
 		{
 			name: 'Snapshot, then migrate',
+			pause: 'as long as the change',
 			note: 'backup of the disk',
 			parts: [
 				['', 14, 'The program works as usual.'],
@@ -46,6 +83,7 @@
 		},
 		{
 			name: 'Expand and contract',
+			pause: 'hardly any',
 			note: 'no downtime, several releases',
 			parts: [
 				['Add column', 16, 'The new column comes next to the old one. The program is released again and writes both.'],
@@ -60,6 +98,7 @@
 		},
 		{
 			name: 'Copy of a table',
+			pause: 'a moment',
 			note: 'gh-ost, pt-online-schema-change',
 			parts: [
 				['', 14, 'The program works as usual.'],
@@ -73,6 +112,7 @@
 		},
 		{
 			name: 'Second database',
+			pause: 'seconds to minutes',
 			note: 'blue-green, replication',
 			parts: [
 				['', 10, 'The program works as usual.'],
@@ -84,47 +124,17 @@
 			wait: 'Seconds to minutes',
 			needs: 'A second server; only changes that replication can bear',
 			after: 'The old server, without the writes since the switch'
-		},
-		{
-			name: 'drain, in place',
-			note: 'planned for 0.4',
-			ours: true,
-			parts: [
-				['', 10, 'The migration and its way back were tried on a copy before, in CI.'],
-				['Backup', 24, 'drain stores an archive with schema and data while the program works.'],
-				['Change, compare', 26, 'One transaction: change, read the schema again, compare it with the file, and only then commit. Large tables are locked for as long as elsewhere.', true],
-				['', 40, 'The rollback plan goes back and keeps new rows. Dropped values come from the archive.']
-			],
-			back: [34, 100],
-			wait: 'As long as the change takes',
-			needs: 'Room for an archive',
-			after: 'The rollback plan; new rows stay, except for values that the old schema cannot hold'
-		},
-		{
-			name: 'drain, as a clone',
-			note: 'planned for 0.5',
-			ours: true,
-			parts: [
-				['', 10, 'The migration and its way back were tried on a copy before, in CI.'],
-				['Copy in the new form', 34, 'Every row goes through the expressions of the plan into a database that has the new schema already.'],
-				['Follow, compare', 20, 'Changes of the old database go the same way. Then drain compares both.'],
-				['', 4, 'The last changes arrive, and the databases change their names. Writes wait for seconds.', true],
-				['The old one follows', 32, 'New rows also go back into the old database, so switching back loses nothing that it can hold. You end this with one command.']
-			],
-			back: [68, 100],
-			wait: 'Seconds',
-			needs: 'Room for a second database; logical replication',
-			after: 'Switch back; new rows are there already, except for values that the old schema cannot hold'
 		}
 	];
 
 	/** For phones, where the long ones do not fit. */
 	const SHORT = {
 		'Add column': 'Add',
-		'Change, compare': 'Change',
 		'Copy in the new form': 'Copy',
 		'Follow, compare': 'Follow',
-		'The old one follows': 'Old follows'
+		'The old one follows': 'Old follows',
+		'Old and new in step': 'Both in step',
+		'Fill old rows': 'Fill'
 	};
 
 	let chosen = $state(null);
@@ -138,19 +148,18 @@
 	</ul>
 	<div class="chart">
 		{#each WAYS as way, w (way.name)}
-			<div class={['way', { ours: way.ours, first: way.ours && !WAYS[w - 1].ours }]}>
+			<div class={['way', { ours: way.ours, first: !way.ours && WAYS[w - 1].ours }]}>
 				<p><b>{way.name}</b> <span>{way.note}</span></p>
 				<div class="track">
 					<div class="bar">
 						{#each way.parts as [label, width, text, wait], p (p)}
-							{@const key = `${w}.${p}`}
 							<button
-								class={{ stop: wait, chosen: chosen?.key === key }}
+								class={{ stop: wait, chosen: chosen?.way === way.name && chosen.text === text }}
 								style:flex-grow={width}
 								aria-label="{way.name}: {label || (wait ? 'switch' : 'before or after')}. {text}"
-								onpointerenter={() => (chosen = { key, way: way.name, text })}
-								onfocus={() => (chosen = { key, way: way.name, text })}
-								onclick={() => (chosen = { key, way: way.name, text })}
+								onpointerenter={() => (chosen = { way: way.name, text })}
+								onfocus={() => (chosen = { way: way.name, text })}
+								onclick={() => (chosen = { way: way.name, text })}
 								><span class="long">{label}</span><span class="short">{SHORT[label] ?? label}</span></button
 							>
 						{/each}
@@ -161,6 +170,7 @@
 						{/if}
 					</div>
 				</div>
+				<p class="wait"><span>The pause: </span>{way.pause}</p>
 			</div>
 		{/each}
 	</div>
@@ -169,8 +179,8 @@
 			happens there.{/if}
 	</p>
 	<figcaption>
-		Time goes from left to right. The bars show the order of things, not measured times. Before the first change,
-		or before a switch, every way can simply be given up.
+		Time goes from left to right. The bars show the order of things, not measured times. Before the
+		first change, or before a switch, every way can simply be given up.
 	</figcaption>
 </figure>
 
@@ -233,7 +243,7 @@
 	}
 	.way {
 		display: grid;
-		grid-template-columns: 220px minmax(0, 1fr);
+		grid-template-columns: 205px minmax(0, 1fr) 150px;
 		gap: 4px 24px;
 		align-items: center;
 		padding-block: 9px;
@@ -251,6 +261,15 @@
 	}
 	.ours b {
 		color: var(--accent);
+	}
+	.ours .wait {
+		font-weight: 600;
+	}
+	.way .wait {
+		font-size: 15px;
+	}
+	.way .wait span {
+		display: none;
 	}
 	.way p span {
 		display: block;
@@ -334,8 +353,12 @@
 			grid-template-columns: minmax(0, 1fr);
 			padding-block: 11px;
 		}
-		.way p span {
+		.way p span,
+		.way .wait span {
 			display: inline;
+			margin: 0 4px 0 0;
+		}
+		.way p:first-child span {
 			margin-left: 4px;
 		}
 		button {
