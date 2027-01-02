@@ -2,7 +2,7 @@
 
 use super::Archive;
 use super::data::{Role, Sequence, Table as Rows};
-use crate::error::{Result, bail};
+use crate::error::{Result, bail, err};
 use crate::schema::sql::{EARLY, mentioned, name_of, value_sql};
 use crate::schema::text::{self, quote};
 use crate::schema::*;
@@ -274,6 +274,15 @@ pub fn of_schema(schema: &Schema, names: &[Name], columns: Option<&[String]>) ->
         // A partition has the columns of the whole.
         if let Some(columns) = columns.filter(|_| t.partition_of.is_none()) {
             narrow(&mut t, columns, &mut left_out)?;
+        }
+        for c in &t.columns {
+            let Some(of) = name_in(&c.ty).filter(|of| !names.contains(of)) else {
+                continue;
+            };
+            if schema.table(&of).is_some() || schema.views.iter().any(|v| v.name == of) {
+                let e = err!(Usage, "{}.{} has rows of {of} as its values", t.name, c.name);
+                return Err(e.with_hint("choose that table too, or leave out the column"));
+            }
         }
         let on = t.name.clone();
         t.foreign_keys.retain(|k| {

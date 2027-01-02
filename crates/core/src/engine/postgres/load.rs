@@ -657,11 +657,13 @@ impl Postgres {
         } else {
             "true"
         };
+        // Until 14, partitions have those of the whole as if they were PostgreSQL's own.
+        let copied = "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint k WHERE k.oid=t.tgconstraint AND k.contype<>'t')";
         let triggers = format!(
             "SELECT json_build_array(format('ALTER TABLE %s DISABLE TRIGGER %I', t.tgrelid::pg_catalog.regclass, t.tgname), \
              format('ALTER TABLE %s %s TRIGGER %I', t.tgrelid::pg_catalog.regclass, CASE t.tgenabled WHEN 'O' THEN 'ENABLE' WHEN 'D' THEN 'DISABLE' \
              WHEN 'R' THEN 'ENABLE REPLICA' ELSE 'ENABLE ALWAYS' END, t.tgname)) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid \
-             WHERE NOT t.tgisinternal AND t.tgrelid IN {chosen} ORDER BY {whole}, t.tgrelid, t.tgname;\n"
+             WHERE (NOT t.tgisinternal OR {copied}) AND t.tgrelid IN {chosen} ORDER BY {whole}, t.tgrelid, t.tgname;\n"
         );
         let (mut off, mut on) = (Vec::new(), Vec::new());
         let text = |v: &Json| v.as_str().map(str::to_string);
