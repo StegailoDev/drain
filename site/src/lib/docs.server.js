@@ -15,7 +15,8 @@ const ABOUT = {
 	automation: 'Run database backups from scripts, cron, systemd and AI agents: JSON output, exit codes and stable error codes.',
 	rust: 'Back up and restore databases from a Rust program, blocking or async, with the drain-core crate.',
 	c: 'Back up and restore databases from C, Python and other languages through the C library of drain.',
-	'how-it-works': 'How drain works inside: full and incremental backups, deduplication, where pg_dump and mysqldump come from, and encryption.'
+	'how-it-works': 'How drain works inside: full and incremental backups, deduplication, where pg_dump and mysqldump come from, and encryption.',
+	format: 'The .drain archive byte by byte: a ZIP with the schema of a PostgreSQL database as text and all rows by column, exactly enough to write a reader of your own.'
 };
 const ORDER = Object.keys(ABOUT);
 

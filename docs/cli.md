@@ -9,8 +9,9 @@ drain restore FILE TARGET         restore a dump, also one of another program
 drain verify  PLACE[#ID]          read a backup and compare all checksums
 drain prune   PLACE… --keep N     remove old backups
 drain dump    DATABASE [FILE]     write one dump, as in shop.sql.zst, or to stdout
+drain export  ARCHIVE [--out FILE]  write plain SQL of a backup in the format drain
 drain init    DATABASE [FILE]     write its schema into a file, schema.drn by default
-drain diff    A B                 compare two schemas: databases, or files
+drain diff    A B                 compare two schemas: databases, files, or archives
 drain generate SOURCE --orm NAME  make code from the schema of a database or file
 drain tools                       show which pg_dump, mysqldump, … are there
 drain tools   ENGINE[:VERSION]…   get them before they are needed: postgres:16 mysql
@@ -43,6 +44,8 @@ The commands about schemas are for PostgreSQL. They have [a page of their own](s
 | `--globals` | | also roles, tablespaces and users |
 | `--name NAME` | the database | what the backups are called |
 
+For restores, `--table`, `--schema-only` and `--data-only` choose a part [of an archive](#out-of-an-archive).
+
 An option that the database cannot follow is an error. drain does not ignore any.
 
 If two databases have the same name and go to the same place, give them different
@@ -56,7 +59,8 @@ If two databases have the same name and go to the same place, give them differen
 | `--compress-threads N` | 1 | for zstd |
 | `--compress-long` | | zstd looks for repetitions in the last 128 MiB; needs that much memory |
 
-Incremental backups are compressed with zstd or not at all, and by one thread.
+Incremental backups are compressed with zstd or not at all, and by one thread. Those of the format
+`drain` take `none` or `zstd:1` to `zstd:19`.
 
 ## Encryption
 
@@ -90,6 +94,34 @@ Both also remove what backups have left that were [killed](how-it-works.md#after
 
 Days begin at midnight UTC.
 
+## Out of an archive
+
+A backup that was made with [`--format drain`](databases.md#the-format-drain) can be read in parts, also in S3
+or on another computer: only the blocks that are needed are fetched.
+
+```sh
+drain restore s3://backups/shop env:OTHER_URL --table orders --table customers
+drain restore s3://backups/shop env:OTHER_URL --table orders --column id --column total
+drain export  s3://backups/shop --table orders --data-only --out orders.sql
+drain export  shop.drain | psql newshop
+```
+
+| option | `restore` and `export` |
+|---|---|
+| `--table NAME` | only this table, with its rows, keys, indexes, and the types and sequences that it needs; may be given several times |
+| `--exclude-table NAME` | all but this one; may be given several times |
+| `--column NAME` | only this column of the one `--table`; may be given several times |
+| `--schema-only` | no rows |
+| `--data-only` | only rows, into tables that are there |
+| `--replace` | `restore`: with `--table`, only these tables are dropped; with `--data-only`, only their rows. `export`: write over a file |
+| `--out FILE` | `export`: by default, the SQL goes to stdout |
+
+Names may have `*` and `?` in them, and a schema before them: `sales.*`. What a part cannot take along, such as a foreign key to a
+table that is not in it, is told as a warning.
+
+`drain export` writes SQL for `psql` of any system, with `COPY`. It stops at the first error.
+It is no program for other databases.
+
 ## Schemas
 
 | option | |
@@ -109,7 +141,7 @@ Days begin at midnight UTC.
 | `--jobs N` | 1 | parallel connections, where the tools can do that |
 | `--timeout TIME` | none | give up after `90s`, `10m`, `2h` |
 | `--retries N` | 3 | when the connection to the place is lost |
-| `--temp-dir DIR` | of the system | full backups need room for the compressed dump there |
+| `--temp-dir DIR` | of the system | full backups need room for the compressed dump there. [Archives](how-it-works.md#archives) do not, unless you give this option |
 | `--chunk-size SIZE` | `64K` | average size of the pieces of incremental backups |
 | `--pack-size SIZE` | `32M` | size of the files they are stored in |
 | `--ssh USER@HOST` | | reach the database through this computer |
@@ -134,7 +166,8 @@ and everything is stored again.
 | `--connections N` | |
 | `--bwlimit RATE` | such as `20M` bytes a second |
 
-The other computer needs [dsync](https://dsync.stegailo.com/) 0.6 or later. For S3 and directories,
+The other computer needs [dsync](https://dsync.stegailo.com/) 0.6 or later. Archives of the format `drain` are written and read
+with its own shell and `dd`. For S3 and directories,
 nothing has to be installed.
 
 ## Updating
@@ -142,7 +175,7 @@ nothing has to be installed.
 ```sh
 drain update            # install the latest version
 drain update -n         # is there a newer one?
-drain update 0.2.0      # exactly this one, which may also be older
+drain update 0.3.0      # exactly this one, which may also be older
 ```
 
 drain downloads the release and replaces itself only if all of this is right:

@@ -2,7 +2,7 @@
 
 | | URL | formats, the first is the default |
 |---|---|---|
-| PostgreSQL | `postgres://user@host/db` | `custom`, `directory`, `tar`, `basebackup`, `sql` |
+| PostgreSQL | `postgres://user@host/db` | `custom`, `directory`, `tar`, `basebackup`, `sql`, [`drain`](#the-format-drain) |
 | MySQL | `mysql://user@host/db` | `sql` |
 | MariaDB | `mariadb://user@host/db` | `sql` |
 | MongoDB | `mongodb://user@host/db`, `mongodb+srv://` | `archive`, `bson` |
@@ -43,7 +43,7 @@ The parameters of the URL go to libpq, so all that it knows works: several hosts
 * `pg_dump` cannot read servers that are newer than itself. drain takes one of the server's
   version, or the next newer one.
 * `custom` is what `pg_restore` reads. `sql` is text for `psql`.
-* `directory` is the only format that is written by several `--jobs` at once.
+* Only `directory` and `drain` are written by several `--jobs` at once.
 * `basebackup` copies all files of the server with `pg_basebackup`. The user needs the
   `REPLICATION` right. It is restored into a directory, not into a running server.
 * `--globals` adds roles and tablespaces. If the user may not read their passwords, as in most
@@ -51,6 +51,48 @@ The parameters of the URL go to libpq, so all that it knows works: several hosts
 * `drain init`, `diff` and `generate` work with its [schema](schemas.md).
 * `--replace` drops all schemas of the database first. This and the restore are one
   transaction, so if it fails, the old data is still there. With several `--jobs`, it is not.
+
+### The format `drain`
+
+`--format drain` writes one file, `.drain`, with the [schema as text](schemas.md#the-file) and all rows by column. `custom` stays
+the default.
+
+```sh
+drain backup env:DATABASE_URL s3://backups/shop --format drain
+```
+
+What it is good for:
+
+* It is smaller. Three databases, in MB, all with `zstd:3`:
+
+  | | `pg_dump` custom | `drain` |
+  |---|---|---|
+  | a shop, made up, 398 MB in PostgreSQL | 74.7 | 36.7 |
+  | measurements of sensors, made up, 238 MB | 36.9 | 13.7 |
+  | the list of packages of Debian, 47 MB | 8.5 | 6.7 |
+
+  Numbers and times gain the most, long texts the least: with `zstd:19`, the last one has 6.0 MB,
+  and 6.3 to 6.5 as `custom`. Plain `pg_dump` is faster: 2 seconds for the shop, where drain took 7.
+* [Single tables and columns](cli.md#out-of-an-archive) come back without reading the rest.
+* Every value comes back bit by bit, and each block has a checksum that is compared before any of it is used.
+* [`drain export`](cli.md#out-of-an-archive) makes plain SQL of it, and the [format](format.md) is described byte by byte.
+
+What to know:
+
+* All of it, schema and rows, is from one moment, also with several `--jobs`. The snapshot stays open until the
+  last row is read. If the line to the place is slow, `--temp-dir` writes a copy here first, so that it is closed sooner.
+* It does **not** have owners, granted rights, default rights, settings of the database, and comments on it. What was left out is
+  in the archive, and drain says it when it makes the backup: `not in the archive: …`. Who restores owns everything.
+  `--globals` adds the roles, as with other formats. What a [schema](schemas.md#everything-else) does not have, an archive does not have either.
+* Large objects are in it. Tables of extensions have only the rows that the extension wants to have in dumps.
+* There is no `--incremental` with it, as it is compressed already: after a change, little of it would be the same. `--tool-arg`
+  makes no sense here, and there is no `zstd:20` and above.
+* It is restored in one transaction, without firing triggers. If that fails, the database is as it was. With several `--jobs`,
+  some may stay, as with the other formats.
+* It can be restored into the same version of PostgreSQL or a newer one.
+* If only some columns are restored, keys, checks and indexes on others stay away.
+* With encryption, parts can still be read alone. It takes about half a megabyte more.
+* A schema can have functions in it, which run when it is restored. Restore only archives that you trust.
 
 ## MySQL and MariaDB
 

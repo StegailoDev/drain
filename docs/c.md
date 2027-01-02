@@ -42,6 +42,7 @@ int main(void)
   result is the [JSON](automation.md#json) of the command.
 * `"init"`, `"diff"` and `"generate"` work with [schemas](schemas.md). That two of them are not the
   same is no error: look at `same` or `changed` in the result.
+* `"export"` writes an [archive](cli.md#out-of-an-archive) as SQL into the file `out`.
 * `drain_cancel` stops it from another thread.
 * `drain_last_error_code()` returns a [name](automation.md#errors) such as `"conflict"` for
   programs, and `drain_last_error_hint()` what may help, or `NULL`.

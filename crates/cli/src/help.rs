@@ -8,6 +8,7 @@ drain: database backups with one command
   drain list    PLACE               show the backups there
   drain restore PLACE[#ID] DATABASE restore the newest one, or another
   drain verify  PLACE[#ID]          read it and compare all checksums
+  drain export  ARCHIVE             plain SQL of a backup in the format drain
 
   drain init    DATABASE            write its schema into schema.drn
   drain diff    A B                 compare two schemas
@@ -35,8 +36,9 @@ Usage:
   drain verify  PLACE[#ID]          read a backup and compare all checksums
   drain prune   PLACE… --keep N     remove old backups
   drain dump    DATABASE [FILE]     write one dump, as in shop.sql.zst, or to stdout
+  drain export  ARCHIVE [--out FILE]  write plain SQL of a backup in the format drain
   drain init    DATABASE [FILE]     write its schema into a file, schema.drn by default
-  drain diff    A B                 compare two schemas: databases, or files
+  drain diff    A B                 compare two schemas: databases, files, or archives
   drain generate SOURCE --orm NAME  make code from the schema of a database or file
   drain tools                       show which pg_dump, mysqldump, … are there
   drain tools   ENGINE[:VERSION]…   get them before they are needed: postgres:16 mysql
@@ -51,6 +53,8 @@ DATABASE:
   redis://HOST   rediss://HOST   valkey://HOST
   app.db   sqlite:///srv/app.db
   Without DB, all databases of the server are taken.
+ARCHIVE:
+  a file, or PLACE[#ID], of the format drain
 PLACE:
   a directory, [USER@]HOST:PATH over SSH, dsync://HOST/PATH, s3://BUCKET/PATH
 TARGET:
@@ -62,7 +66,7 @@ in the command: drain backup env:DATABASE_URL s3://backups/shop
 What is stored:
       --full               all of it, as an ordinary file (default)
       --incremental        only what the last backup did not have
-      --format FORMAT      postgres: custom, directory, tar, basebackup, sql
+      --format FORMAT      postgres: custom, directory, tar, basebackup, sql, drain
                            mongodb: archive, bson    sqlite: db, sql
                            redis, valkey: rdb, resp  mysql, mariadb: sql
       --database NAME      only this one (*)
@@ -70,11 +74,15 @@ What is stored:
       --exclude-table NAME all but this one (*)
       --schema-only        no data
       --data-only          no schema
+                           with the format drain, these work for restore and export too
+      --column NAME        restore, export: only this one of the --table, out of the
+                           format drain (*)
       --globals            also roles and tablespaces
       --name NAME          what the backups are called (default: the database)
 
 Compression and encryption:
       --compress HOW       none, gzip:1-9, zstd:1-22 (default zstd:3)
+                           format drain: none, zstd:1-19
       --compress-threads N
       --compress-long      look for repetitions in 128 MiB
       --encrypt-to KEY     public key, age1pq… or age1… (*)
@@ -91,11 +99,12 @@ What is kept (without these, everything is):
 
 Schemas (PostgreSQL only):
       --orm NAME           drizzle, prisma, sqlalchemy, gorm, sqlx
-      --out FILE           where the code goes (default: stdout)
+      --out FILE           where the code goes (default: stdout), also the SQL of export
       --check              write nothing; exit status 3 if the file is out of date
 
 How it is done:
-      --replace            restore over data that is there; init, generate: over a file
+      --replace            restore over data that is there; init, generate, export: over
+                           a file
       --jobs N             parallel connections, where the tools can do that
       --timeout TIME       give up after 90s, 10m, 2h
       --retries N          for lost connections to the place (default 3)

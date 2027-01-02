@@ -35,7 +35,7 @@ typedef void (*drain_event_fn)(void *user, int kind, const char *text);
 /* `bytes` is what the database has sent so far. */
 typedef void (*drain_progress_fn)(void *user, uint64_t bytes, double elapsed_seconds);
 
-/* Version of the library, such as "0.2.0". */
+/* Version of the library, such as "0.3.0". */
 const char *drain_version(void);
 
 drain *drain_new(void);
@@ -62,6 +62,8 @@ void drain_on_progress(drain *job, drain_progress_fn callback, void *user);
  *   "restore"  the backup "from" (PLACE or PLACE#ID) into the database "to"
  *   "check"    connects to the database "from"
  *   "dump"     the database "from" into the file "to"
+ *   "export"   the archive "from", a file or a backup of the format drain, as
+ *              SQL into the file "out"
  *   "list", "verify", "prune"   the backups at the place "to"
  *   "init"     the schema of the database "from" into the file "out", which is
  *              schema.drn if it is not set

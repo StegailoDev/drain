@@ -16,6 +16,10 @@ drain restore s3://backups/shop postgres://app@new/shop   # the newest one
 drain verify  s3://backups/shop                           # can all of it be read?
 drain dump    mysql://root@db/shop shop.sql.zst           # just a dump
 
+drain backup  env:DATABASE_URL s3://backups/shop --format drain   # PostgreSQL, smaller
+drain restore s3://backups/shop env:OTHER_URL --table orders      # only this is read
+drain export  s3://backups/shop --out shop.sql                    # plain SQL of it
+
 drain init     env:DATABASE_URL                           # the schema, as a short file
 drain diff     schema.drn env:DATABASE_URL                # has it changed?
 drain generate env:DATABASE_URL --orm drizzle --out schema.ts
@@ -27,6 +31,9 @@ drain generate env:DATABASE_URL --orm drizzle --out schema.ts
   them in Docker.
 * **Ordinary files.** A full backup is a dump as those tools write it. You can restore it
   without drain.
+* **Archives of its own**, if you like: `--format drain` stores PostgreSQL [by column](docs/databases.md#the-format-drain). They are
+  smaller, and a single table or column comes back out of S3 without the rest. The format is
+  [open](docs/format.md).
 * **Incremental** for all seven databases: a nightly backup stores only the pieces that are
   new, and yet each backup is complete by itself.
 * **Encrypted** with a password or with public keys, also ones that withstand quantum
@@ -43,7 +50,7 @@ drain generate env:DATABASE_URL --orm drizzle --out schema.ts
 
 | | full backup | as SQL | drain has been tried with |
 |---|---|---|---|
-| PostgreSQL | `custom`, `directory`, `tar`, `basebackup` | `sql` | 9.6, 13, 16, 18, 19 |
+| PostgreSQL | `custom`, `directory`, `tar`, `basebackup`, `drain` | `sql` | 9.6, 13, 16, 18, 19 |
 | MySQL | | `sql` | 5.7, 8.0, 8.4, 9 |
 | MariaDB | | `sql` | 10.6, 11.8, 12 |
 | MongoDB | `archive`, `bson` | | 4.0, 4.4, 7, 8, 9 |
@@ -88,6 +95,7 @@ has tried drain yet.
 * [Rust library](docs/rust.md)
 * [C library](docs/c.md)
 * [How it works](docs/how-it-works.md)
+* [The archive format](docs/format.md)
 
 The same pages are on the [website](https://drain.stegailo.com/).
 

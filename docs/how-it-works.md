@@ -17,6 +17,28 @@ no backup, so one that was interrupted is never taken for a good one.
 The whole file is first written to `--temp-dir` and then sent. drain looks at the size of the
 last backup to see whether there is room.
 
+## Archives
+
+Backups of the [format `drain`](databases.md#the-format-drain) are made by drain itself. It asks PostgreSQL for the rows through `psql`, in binary
+form, and writes them by column, in groups of up to 32 MB. Each block is read again and compared with the
+rows before it is stored.
+
+```
+shop-20261231T030000Z.drain         the schema as text, blocks of values, and an index at the end
+```
+
+It is not written to `--temp-dir` first: it goes straight to directories, to S3 in parts, and over SSH. So a backup can be larger
+than the disk of this computer. With `dsync://` places, or if you give `--temp-dir`, there is a copy in between.
+
+To read a part, drain fetches the end of the file with the index, and then the blocks of the tables and columns that it
+needs. Out of an archive of 64 MB, a small table took 0.1 MB from S3, and 0.2 MB over SSH. `drain verify` reads
+the whole file, as the checksum of a file is that of all of it.
+
+Memory does not depend on the size of tables, but on the number of `--jobs` and `--compress-threads`. Of a database with 3.1 GB, the
+backup took 290 MB, and 680 MB with four of each; the restore took 100 MB. A single value is always in memory as a whole.
+
+[The format](format.md) is described byte by byte.
+
 ## After an interruption
 
 If a backup fails, or is stopped with Ctrl-C or `--timeout`, drain removes everything that it has

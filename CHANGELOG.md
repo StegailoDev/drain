@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0
+
+A new format for backups of PostgreSQL, next to the existing ones, which stay as they are.
+
+* `drain backup … --format drain` writes one file with the schema as text and all rows by column.
+  In our tests it was 21% to 63% smaller than `pg_dump` with the same compression.
+* `drain restore` takes single tables out of it with `--table`, and single columns with `--column`, and
+  reads only these, also from S3 and over SSH. `--schema-only` and `--data-only` work too.
+* `drain export` makes plain SQL of it, for `psql`.
+* The format is open: `docs/format.md` describes every byte.
+* These archives go to directories, S3 and over SSH without a copy on this computer.
+* What an archive does not have, such as owners and granted rights, is told when it is made.
+* `drain init`, `diff` and `generate` read the schema in an archive.
+* Fixed: a type and a table with the same name in `schema.drn`, and multirange types, which looked
+  different between versions of PostgreSQL.
+
 ## 0.2.0
 
 drain can read schemas, for now of PostgreSQL. Nothing of this changes a database.

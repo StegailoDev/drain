@@ -9,7 +9,8 @@ drain diff schema.drn env:DATABASE_URL                          # are they the s
 drain generate env:DATABASE_URL --orm drizzle --out schema.ts   # code from the database
 ```
 
-Everywhere, a schema is either a database or a file. `drain generate` needs no file: it works
+Everywhere, a schema is a database, a file, or a backup of the [format `drain`](databases.md#the-format-drain) as a file:
+`drain diff shop.drain env:DATABASE_URL` tells what has changed since then. `drain generate` needs no file: it works
 with a database alone.
 
 ## The file

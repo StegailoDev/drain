@@ -38,6 +38,7 @@ fields and events may be added, so ignore what you do not know.
 | `verify` | the last line of `drain verify` | `run`, `contents`, `elapsed_s` |
 | `prune` | `drain prune`: one for each place | `place`, `runs`, `bytes` |
 | `dump` | the last line of `drain dump` | `bytes` |
+| `export` | the last line of `drain export`, which needs `--out` then | `file`, `tables`, `rows`, `bytes` (of the SQL), `read` (bytes of the archive), `elapsed_s` |
 | `init` | the last line of `drain init` | `file`, `text` (if there is no file), `fingerprint`, `tables`, `as_sql`, `left_out` |
 | `diff` | the last line of `drain diff` | `same`, `from`, `to`, `changes` |
 | `generate` | the last line of `drain generate` | `orm`, `file`, `text` (if there is no file), `changed`, `queries`, `queries_text`, `limits` |
@@ -60,6 +61,8 @@ fields and events may be added, so ignore what you do not know.
   `table`, `name`, and its text `before` and `after`. `from` and `to` have a `fingerprint` each.
 * `limits` in `generate` has what the code [cannot say](schemas.md#code): `kind`, `table`, `name` and
   `message`.
+* `bytes` in `restore` is what was read of the backup: for a part of an [archive](cli.md#out-of-an-archive), much
+  less than its size.
 * `as_sql` in `init` lists what the file has only as SQL, and `left_out` what it does not have at all.
 
 ## Errors

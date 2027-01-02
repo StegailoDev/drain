@@ -455,7 +455,7 @@ dependencies = [
 
 [[package]]
 name = "drain-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "drain-core",
  "dsync-core",
@@ -467,7 +467,7 @@ dependencies = [
 
 [[package]]
 name = "drain-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "age",
  "blake3",
@@ -488,7 +488,7 @@ dependencies = [
 
 [[package]]
 name = "drain-ffi"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "drain-core",
 ]

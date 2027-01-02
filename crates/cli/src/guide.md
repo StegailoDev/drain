@@ -6,7 +6,7 @@ Redis and Valkey. One command does one thing and ends. It never asks, and never 
 ## Rules
 
 1. Add `--json` to every command. Each line of stdout is an object with `event`. The last
-   one is the result (`check`, `backup`, `run`, `restore`, `verify`, `prune`, `dump`, `init`,
+   one is the result (`check`, `backup`, `run`, `restore`, `verify`, `prune`, `dump`, `export`, `init`,
    `diff`, `generate`, `update`) or
    `{"event":"error","code":…,"message":…,"hint":…}`.
 2. Trust the exit status: 0 done, 1 failed, 2 wrong usage, 3 compared and not
@@ -29,6 +29,20 @@ drain restore s3://backups/shop env:NEW_DATABASE_URL --json
 drain restore 's3://backups/shop#20261231T030000Z' out/    # the dump itself, as a file
 ```
 
+## Parts of a backup (PostgreSQL)
+
+```sh
+drain backup env:DATABASE_URL s3://backups/shop --format drain --json
+drain restore s3://backups/shop env:OTHER_URL --table orders --json          # only this table is read
+drain restore s3://backups/shop env:OTHER_URL --table orders --column id --column total --json
+drain export s3://backups/shop --out shop.sql --json                         # for psql, without drain
+```
+
+- `--format drain` is smaller than the others, and only its parts can be read alone. It does not
+  hold owners, granted rights and roles: the warnings `not in the archive: …` say what is left out. Tell the
+  user. There is no `--incremental` with it.
+- `--replace` with `--table` drops these tables only. Without `--table`, it drops everything.
+
 ## Schemas (PostgreSQL)
 
 ```sh
@@ -38,8 +52,8 @@ drain diff schema.drn env:DATABASE_URL --json              # `same`, `changes`; 
 drain generate env:DATABASE_URL --orm drizzle --out schema.ts --json
 ```
 
-- `--orm` is `drizzle`, `prisma`, `sqlalchemy`, `gorm` or `sqlx`. A schema file works as well as a
-  database. Do not edit what is generated; run it again. With `sqlx`, `*_queries.rs` beside it
+- `--orm` is `drizzle`, `prisma`, `sqlalchemy`, `gorm` or `sqlx`. A schema file or an archive works as well
+  as a database. Do not edit what is generated; run it again. With `sqlx`, `*_queries.rs` beside it
   is for the user to edit.
 - `limits` lists what the code cannot say, such as views or checks. Tell the user about those that matter.
 - None of these changes a database, and drain cannot migrate one yet.

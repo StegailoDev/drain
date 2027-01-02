@@ -29,7 +29,7 @@ fn main() -> Result<(), drain::Error> {
 * `Settings::set("compress", "zstd:12")` takes the names of the [options](cli.md), for settings
   that come from a file or a form. `Settings::read` takes a whole
   [file](cli.md#files-with-options). `drain::NAMES` lists all names.
-* `backup`, `restore`, `list`, `verify`, `prune`, `check`, `dump`, `dump_to`, `init`, `diff`, `generate`, `tools` and `get_tools` do what
+* `backup`, `restore`, `list`, `verify`, `prune`, `check`, `dump`, `dump_to`, `export`, `export_to`, `init`, `diff`, `generate`, `tools` and `get_tools` do what
   the commands of the same names do, once. drain has no schedule: call it when you want a
   backup.
 * The library never prints and never asks. Install an `Events` handler to see warnings and
@@ -63,7 +63,18 @@ let settings = Settings::new("s3://backups/shop#20261231T030000Z", "postgres://a
 let restored = drain::restore(&settings)?;
 ```
 
-Without an ID it is the newest backup. `list`, `verify` and `prune` look at the place `to`:
+Without an ID it is the newest backup. Out of an [archive](cli.md#out-of-an-archive), it can be a part:
+
+```rust
+let mut settings = Settings::new("s3://backups/shop", "postgres://app@new/shop")?;
+settings.tables.push("orders".into());
+settings.columns.extend(["id".into(), "total".into()]);
+let restored = drain::restore(&settings)?;     // restored.bytes were read of it
+
+let exported = drain::export(&settings, "orders.sql")?;  // the same as SQL
+```
+
+ `list`, `verify` and `prune` look at the place `to`:
 
 ```rust
 let mut settings = Settings::default();
