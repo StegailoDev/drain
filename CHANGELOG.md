@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.0
+
+The schema is made to be written by people, and to live in Git. Nothing of this changes a database yet.
+
+* A new version of the format, `drn 2`. `free | pro | team` is a check now, not an enum, and `bigint(> 0)`, `int(0..100)`
+  and `str(<= 80)` are checks within the type. Long conditions have a line for each part. Triggers have a line in their table.
+  Files of the first version can still be read.
+* A schema can be a directory with a file for each table, view and function. Functions are plain `.sql` files. `drain init`,
+  `diff` and `generate` take a directory everywhere.
+* `drain init --replace` brings files up to date and leaves alone what has not changed, with all comments. It used to write
+  the file anew.
+* `drain schema derive-steps` compares the schema with the one in Git and writes a step: what becomes of the rows that
+  are there. Where only you can know, there is a question in it. With `--check`, it tells CI whether something is missing.
+* A schema with an awkward name has a short one in the files: `schema billing = "shop.billing"`.
+* In Rust: `Schema::to_files`, `from_files`, `update_files`, and `derive_steps`. In C: `"derive-steps"`.
+
 ## 0.3.0
 
 A new format for backups of PostgreSQL, next to the existing ones, which stay as they are.

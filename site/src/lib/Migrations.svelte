@@ -6,7 +6,7 @@
 	const WAYS = [
 		{
 			name: 'drain',
-			note: 'planned for 0.4',
+			note: 'planned for 0.5',
 			ours: true,
 			pause: 'goal: under 5 seconds',
 			parts: [
@@ -24,7 +24,7 @@
 		},
 		{
 			name: 'drain, as a clone',
-			note: 'planned for 0.5',
+			note: 'planned for 0.6',
 			ours: true,
 			pause: 'goal: under 5 seconds',
 			parts: [

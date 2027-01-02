@@ -53,6 +53,7 @@
 	const WORDS = [
 		['?', 'may be empty; everything else may not'],
 		['free | pro | team', 'one of these words'],
+		['decimal(12, 2, >= 0)', 'a number, and what it may be'],
 		['[str]', 'a list'],
 		['-> users', 'belongs to a row of users'],
 		['= now', 'if nothing else is given'],
@@ -81,7 +82,7 @@
 
 <Seo
 	title="Roadmap: migrations without downtime, with rollback · drain"
-	description="The plan for drain 0.2 to 0.6: PostgreSQL migrations without downtime, each with a backup and a tested way back, a readable schema format, and code for your ORM."
+	description="The plan for drain up to 0.7: PostgreSQL migrations without downtime, each with a backup and a tested way back, a readable schema format, and code for your ORM."
 	data={ABOUT}
 />
 
@@ -90,12 +91,12 @@
 		<h1>Migrations that begin with a backup</h1>
 		<div>
 			<p class="lead">
-				Today drain makes, checks and restores backups. In the next five versions it shall learn to change a
+				drain makes, checks and restores backups, and knows your schema. Next it shall learn to change a
 				database while it is in use, and to bring every row back if the change was wrong.
 			</p>
 			<p class="status">
-				<b>This is a plan.</b> Nothing on this page can be used yet, names may change, and there are no dates. What
-				works today is in the <a href={resolve('/docs/[slug]', { slug: 'getting-started' }) + '/'}>documentation</a>.
+				<b>This is a plan.</b> What is there already is marked below: everything up to 0.4. For the rest, names may
+				change, and there are no dates. What works today is in the <a href={resolve('/docs/[slug]', { slug: 'getting-started' }) + '/'}>documentation</a>.
 			</p>
 		</div>
 	</section>
@@ -120,11 +121,11 @@
 	</section>
 
 	<section aria-labelledby="versions">
-		<h2 id="versions">Five versions</h2>
+		<h2 id="versions">Six versions</h2>
 		<ol class="versions">
 			{#each data.versions as v (v.version)}
 				<li id={anchor(v.version)}>
-					<p class="number">{v.version}</p>
+					<p class="number">{v.version}{#if v.ready}<small>done</small>{/if}</p>
 					<div>
 						<h3>{v.title}</h3>
 						<p>{v.text}</p>
@@ -146,7 +147,9 @@
 			<h2 id="format">A schema you can read aloud</h2>
 			<p>
 				<code>schema.drn</code> is not SQL in other clothes. A table is a name, a column is a line, and what belongs
-				together is indented. No brackets around tables, no quotes, no types in capitals.
+				together is indented. No brackets around tables, no quotes, no types in capitals. A big schema is a
+				directory with a file for each table. <a href={resolve('/docs/[slug]', { slug: 'schemas' }) + '/'}>All of it</a>
+				is in the documentation.
 			</p>
 			<dl class="words">
 				{#each WORDS as [word, meaning] (word)}
@@ -165,63 +168,73 @@
 		</p>
 		<div class="steps">
 			<article>
-				<h3>Say what becomes of the values</h3>
+				<h3>Change the schema</h3>
 				<p>
-					Nobody can guess how an address becomes a list, drain neither. So you write it below the column:
-					<code>up</code> for the way there and, if you like, <code>down</code> for the way back. Without <code>up</code>,
-					there is no plan. Without <code>down</code>, drain tells you what a rollback could not keep.
+					Write down what you want to have, and nothing else. The file never fills up with old names, and the diff in
+					Git is the change itself.
 				</p>
 				{@html data.code.change}
 			</article>
 			<article>
-				<h3>Read the plan</h3>
+				<h3>Let drain write the step</h3>
 				<p>
-					<code>drain plan</code> moves these lines into a file of their own, so the schema stays clean. It adds what
-					you may have missed. What would be dropped is a comment until somebody allows it.
+					<code>drain schema derive-steps</code> compares with the last commit. Most changes need no more than that.
+					Here nobody can guess how an address becomes a list, or whether the numbers may go, so drain asks.
 				</p>
-				{@html data.code.plan}
+				{@html data.code.questions}
+			</article>
+			<article>
+				<h3>Answer</h3>
+				<p>
+					<code>up</code> is the way there and, if you like, <code>down</code> the way back, both as SQL over the row.
+					Nothing is dropped unless somebody has written <code>drop</code>. Then commit both files together.
+				</p>
+				{@html data.code.step}
 			</article>
 			<article>
 				<h3>Try it, run it, finish it</h3>
 				<p>
 					In CI, <code>rehearse</code> restores the newest archive, migrates every row, goes back, and compares. If
-					production data must not be there, it uses only the schema. Then the same plan runs for real.
+					production data must not be there, it uses only the schema. Then the same step runs for real. This part comes
+					with 0.5.
 				</p>
 				{@html data.code.ci}
 			</article>
+		</div>
+		<div class="steps">
 			<article>
 				<h3>What is left of it</h3>
 				<p>
-					Two kinds of files, and nothing in the database. The plan is in Git. The archive is where you keep your
+					Two kinds of files, and nothing in the database. The steps are in Git. The archive is where you keep your
 					backups, and <code>--keep</code> and its relatives decide for how long.
 				</p>
-				{@html data.code.files}
 			</article>
+			<article>{@html data.code.files}</article>
 		</div>
 	</section>
 
 	<section aria-labelledby="code">
 		<h2 id="code">Code of your own, where one line is not enough</h2>
 		<p class="lead">
-			drain finds the way for simple changes itself, such as a new name or a larger number. For all others, there are
-			three ways to write it.
+			drain finds the way for simple changes itself, such as a larger number or a new column with a default. For all
+			others, there are three ways to write it.
 		</p>
 		<div class="steps three">
 			<article>
 				<h3>A line</h3>
-				<p>Short expressions that work the same in every database. Lists begin at 0.</p>
-				<pre><code>up:   user_emails = [email]
-        if email else []
-down: email = user_emails[0]</code></pre>
+				<p>An expression over the old row, or the old name of a column.</p>
+				<pre><code>table users
+  title: from name
+  owner: up 0</code></pre>
 			</article>
 			<article>
 				<h3>SQL</h3>
-				<p>Everything that your database can do, also with functions of your own.</p>
+				<p>Everything that your database can do, before and after the change, and for the way back.</p>
 				{@html data.code.sql}
 			</article>
 			<article>
 				<h3>A program</h3>
-				<p>In any language: rows come in, rows go out. From 0.5 on, as it needs a clone.</p>
+				<p>In any language: rows come in, rows go out. From 0.6 on, as it needs a clone.</p>
 				{@html data.code.program}
 			</article>
 		</div>
@@ -237,7 +250,7 @@ down: email = user_emails[0]</code></pre>
 			</p>
 			<p>
 				Similar values lie next to each other, and zstd finds more to shorten. For archives you keep,
-				<code>--compress max</code> will use level 19. In our experiment, level 22 saved nothing more.
+				<code>--compress zstd:19</code> takes longer and makes them smaller. In our experiment, level 22 saved nothing more.
 			</p>
 			<p>
 				Each block has its own checksum and is found through an index at the end. Encryption stays that of age.
@@ -252,7 +265,7 @@ down: email = user_emails[0]</code></pre>
 			</div>
 			<figcaption>
 				A first experiment: 300,000 made-up users with eight columns, each form compressed with zstd 19. Your data
-				will give other numbers, and the format itself does not exist yet.
+				will give other numbers.
 			</figcaption>
 		</figure>
 	</section>
@@ -269,7 +282,7 @@ down: email = user_emails[0]</code></pre>
 			<div>
 				<dt>Where are we?</dt>
 				<dd>
-					drain computes a fingerprint of the schema. From the plan, it knows those before, during and after the
+					drain computes a fingerprint of the schema. From the steps, it knows those before, during and after the
 					migration. If the database has none of them, somebody has changed it by hand, and drain stops and shows the
 					difference.
 				</dd>
@@ -285,7 +298,7 @@ down: email = user_emails[0]</code></pre>
 				<dt>What if an old release changes the address?</dt>
 				<dd>
 					Then <code>up</code> runs again, and a second address would be gone. drain finds such cases and asks for a line
-					that keeps it: <code>[email] + user_emails[1:]</code>.
+					that keeps it: <code>ARRAY[email] || user_emails[2:]</code>.
 				</dd>
 			</div>
 			<div>
@@ -302,7 +315,7 @@ down: email = user_emails[0]</code></pre>
 			<div>
 				<dt>What does it cost?</dt>
 				<dd>
-					A change of data alone leaves no trace in the schema. Such a plan has to bring a query that tells whether it
+					A change of data alone leaves no trace in the schema. Such a step has to bring a query that tells whether it
 					is done.
 				</dd>
 			</div>
@@ -378,7 +391,7 @@ down: email = user_emails[0]</code></pre>
 		<dl class="later">
 			<div>
 				<dt>Next</dt>
-				<dd>Kysely, rusqlite, pgx with sqlc, asyncpg, Diesel. rusqlite waits for 0.6, when drain can read schemas of SQLite.</dd>
+				<dd>Kysely, rusqlite, pgx with sqlc, asyncpg, Diesel. rusqlite waits for 0.7, when drain can read schemas of SQLite.</dd>
 			</div>
 			<div>
 				<dt>Later</dt>
@@ -486,6 +499,14 @@ down: email = user_emails[0]</code></pre>
 		line-height: 1.1;
 		letter-spacing: -0.02em;
 	}
+	.number small {
+		display: block;
+		margin-top: 8px;
+		color: var(--soft);
+		font-size: 14px;
+		font-weight: 500;
+		letter-spacing: 0;
+	}
 	.versions h3 {
 		margin-bottom: 8px;
 		font-size: 20px;
@@ -548,7 +569,7 @@ down: email = user_emails[0]</code></pre>
 	}
 	.words div {
 		display: grid;
-		grid-template-columns: 170px minmax(0, 1fr);
+		grid-template-columns: 200px minmax(0, 1fr);
 		padding-block: 8px;
 	}
 	.words dd {

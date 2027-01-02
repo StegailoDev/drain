@@ -81,7 +81,7 @@ docker run --rm --network shop_default -v ./backups:/backups \
 
 ## Good to know
 
-* The tags are `0.3.0`, `0.3` and `latest`. To update, pull the image; `drain update` is for drain
+* The tags are `0.4.0`, `0.4` and `latest`. To update, pull the image; `drain update` is for drain
   outside of containers.
 * `-v drain-cache:/cache` keeps the cache. Only incremental backups with `--encrypt-to` need it:
   without it, [all of the database is stored again](how-it-works.md#incremental-backups) each time.

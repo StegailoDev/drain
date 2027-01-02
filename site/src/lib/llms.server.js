@@ -18,7 +18,7 @@ const roadmap = `## Roadmap
 
 Planned, and not in drain yet. None of these commands exists. Details: ${SITE}/roadmap/
 
-${VERSIONS.map((v) => `- ${v.version}, ${v.title}: ${v.text}`).join('\n')}
+${VERSIONS.filter((v) => !v.ready).map((v) => `- ${v.version}, ${v.title}: ${v.text}`).join('\n')}
 `;
 
 const head = `# drain

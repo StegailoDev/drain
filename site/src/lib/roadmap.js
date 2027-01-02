@@ -1,13 +1,14 @@
-/** What the next versions shall bring. The page, and the texts for language models, show it. */
+/** What the versions bring, and whether they do so already. The page, and the texts for language models, show it. */
 export const VERSIONS = [
 	{
 		version: '0.2',
+		ready: true,
 		title: 'A schema that drain can read',
 		text: 'drain reads the schema of a PostgreSQL database and writes it into schema.drn, a short file that reads like a list. The same knowledge becomes code for your program.',
 		commands: ['drain init', 'drain diff', 'drain generate'],
 		points: [
 			'init writes schema.drn from a database that exists, so nobody starts from an empty file',
-			'diff compares two of anything: a file, a database, later also an archive',
+			'diff compares two of anything: a file, a directory, a database or an archive',
 			'generate writes models for Drizzle, Prisma, SQLAlchemy, GORM and sqlx, from the file or straight from a database URL',
 			'what the format has no word for stays in the file as SQL, and drain says so'
 		],
@@ -15,6 +16,7 @@ export const VERSIONS = [
 	},
 	{
 		version: '0.3',
+		ready: true,
 		title: 'The .drain archive',
 		text: 'A new format of backups next to those that exist: the schema once, and the data as binary columns without any names between them.',
 		commands: ['drain backup --format drain', 'drain export'],
@@ -28,21 +30,35 @@ export const VERSIONS = [
 	},
 	{
 		version: '0.4',
+		ready: true,
+		title: 'A schema for people, and steps that drain writes',
+		text: 'schema.drn says only what the schema is now, in lines that read well in a diff. What a change means for the rows that are there is in a small file beside it, and drain writes that.',
+		commands: ['drain schema derive-steps', 'drain init --replace'],
+		points: [
+			'one file for a small project, a directory with a file for each table and function for a big one',
+			'derive-steps compares the schema with the one in Git, and asks only what nobody but you can know',
+			'your comments, your order and all lines that have not changed stay when the files are brought up to date',
+			'--check tells CI whether a step is missing or a question is open'
+		],
+		done: 'Every schema comes back the same from one file and from many, with all versions of PostgreSQL that drain knows, and an answer stays where somebody has given it.'
+	},
+	{
+		version: '0.5',
 		title: 'Migrations without a stop, there and back',
 		text: 'drain makes a backup, puts the new form of the data next to the old one, and keeps both in step while your program runs. Every change says how values get their new form, and, if you like, how they get the old one back.',
-		commands: ['drain plan', 'drain rehearse', 'drain migrate', 'drain rollback', 'drain finish'],
+		commands: ['drain rehearse', 'drain migrate', 'drain rollback', 'drain finish'],
 		points: [
 			'the whole takes as long as the data needs, but writes only wait for short steps; the goal is under five seconds each, at any size',
-			'up for the way there, as one line or as SQL; drain finds it itself when it is obvious',
+			'up for the way there, as SQL in the step; for most changes none is needed',
 			'down for the way back is optional: with it, a rollback also keeps what was written since',
 			'the old and the new release of your program work at the same time',
-			'columns and tables are only dropped if a person has allowed each one in the plan',
+			'columns and tables are only dropped if a person has allowed each one in the step',
 			'no tables of drain in your database'
 		],
 		done: 'Under constant load, no write waits longer than the limit that was set, and with down, every row survives the way there and back.'
 	},
 	{
-		version: '0.5',
+		version: '0.6',
 		title: 'The whole database at once',
 		text: 'For changes all over the schema, a new server or a new version of PostgreSQL, drain fills a second database while the first is in use, and then switches.',
 		commands: ['drain migrate --clone', 'drain rollback', 'drain finish'],
@@ -55,7 +71,7 @@ export const VERSIONS = [
 		done: 'A switch there and back under constant load, without a lost or doubled row.'
 	},
 	{
-		version: '0.6',
+		version: '0.7',
 		title: 'From one database into another',
 		text: 'An archive knows types and not only text, so it can go into another kind of database. drain lists what will not fit before it writes anything.',
 		commands: ['drain restore shop.drain shop.db', 'drain restore shop.drain mongodb://…'],

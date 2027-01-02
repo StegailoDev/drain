@@ -17,7 +17,7 @@ this whole documentation is one text file: [llms-full.txt](https://drain.stegail
 | `0` | done |
 | `1` | failed; `code` tells why |
 | `2` | the command makes no sense, so trying it again is useless |
-| `3` | two schemas are not the same, or `generate --check` has found an old file |
+| `3` | two schemas are not the same, `generate --check` has found an old file, or `schema derive-steps --check` a missing step or an open question |
 | `23` | the backup is made, but some places do not have it |
 | `130` | interrupted |
 
@@ -39,8 +39,9 @@ fields and events may be added, so ignore what you do not know.
 | `prune` | `drain prune`: one for each place | `place`, `runs`, `bytes` |
 | `dump` | the last line of `drain dump` | `bytes` |
 | `export` | the last line of `drain export`, which needs `--out` then | `file`, `tables`, `rows`, `bytes` (of the SQL), `read` (bytes of the archive), `elapsed_s` |
-| `init` | the last line of `drain init` | `file`, `text` (if there is no file), `fingerprint`, `tables`, `as_sql`, `left_out` |
+| `init` | the last line of `drain init` | `file`, `text` (if there is no file), `written`, `removed` (files), `fingerprint`, `tables`, `as_sql`, `left_out` |
 | `diff` | the last line of `drain diff` | `same`, `from`, `to`, `changes` |
+| `derive-steps` | the last line of `drain schema derive-steps` | `file` (`null` if the schema is what it was), `text`, `from`, `to`, `questions`, `changed` |
 | `generate` | the last line of `drain generate` | `orm`, `file`, `text` (if there is no file), `changed`, `queries`, `queries_text`, `limits` |
 | `tool` | `drain tools`: one for each program | `engine`, `program`, `version`, `path`, `own` |
 | `update` | the last line of `drain update` | `installed` (the version before), `version` (the latest, or the one you asked for), `updated`, `path` |
@@ -61,6 +62,8 @@ fields and events may be added, so ignore what you do not know.
   `table`, `name`, and its text `before` and `after`. `from` and `to` have a `fingerprint` each.
 * `limits` in `generate` has what the code [cannot say](schemas.md#code): `kind`, `table`, `name` and
   `message`.
+* `questions` in `derive-steps` has the [questions](schemas.md#steps) that are open, each after the table and
+  column it is about. They are also in the file, where the answers belong.
 * `bytes` in `restore` is what was read of the backup: for a part of an [archive](cli.md#out-of-an-archive), much
   less than its size.
 * `as_sql` in `init` lists what the file has only as SQL, and `left_out` what it does not have at all.
@@ -86,7 +89,7 @@ fields and events may be added, so ignore what you do not know.
 | `conflict` | there is data in the way |
 | `busy` | another drain is working at the same place |
 | `corrupt` | contents do not match their checksum |
-| `syntax` | a schema file that drain cannot read; the message has the line and column |
+| `syntax` | a schema file that drain cannot read; the message has the file, line and column |
 | `disk_full` | no space left |
 | `cancelled` | interrupted, or it took longer than `--timeout` |
 | `other` | everything else |

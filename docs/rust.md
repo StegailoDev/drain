@@ -107,9 +107,12 @@ for change in schema.changes(&other) {
 }
 ```
 
+`Schema::to_files`, `from_files` and `update_files` are the same for a directory, as a map from paths to texts:
+the last one changes only the lines that say something else.
+
 `drain::diff` and `drain::generate` do the same with `from`, `to`, `orm`, `out` and `check` of the
-settings. That two schemas are not the same is no error: see `Diff::is_same()` and
-`Generated::changed`.
+settings, and `drain::derive_steps` writes [the step](schemas.md#steps) for `schema` into the directory `steps`. That two
+schemas are not the same is no error: see `Diff::is_same()`, `Generated::changed` and `Derived::is_done()`.
 
 ## Features
 

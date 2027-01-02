@@ -10,7 +10,7 @@ const ABOUT = {
 	'getting-started': 'Install drain, make the first backup of a database, restore it, run it every night with cron, and encrypt it.',
 	cli: 'All commands and options of drain: what is stored, compression, encryption, how many backups are kept, places and exit codes.',
 	databases: 'What to know about backups of PostgreSQL, MySQL, MariaDB, MongoDB, SQLite, Redis and Valkey: formats, sslmode, rights and limits.',
-	schemas: 'Read the schema of a PostgreSQL database into a short file, compare two schemas, and generate code for Drizzle, Prisma, SQLAlchemy, GORM and sqlx.',
+	schemas: 'The schema of a PostgreSQL database as short files for people and Git: compare two, derive the steps between them, and generate code for Drizzle, Prisma, SQLAlchemy, GORM and sqlx.',
 	docker: 'Back up databases in Docker networks with docker run: one image with pg_dump, mysqldump, mariadb-dump and mongodump, for Compose, cron and S3.',
 	automation: 'Run database backups from scripts, cron, systemd and AI agents: JSON output, exit codes and stable error codes.',
 	rust: 'Back up and restore databases from a Rust program, blocking or async, with the drain-core crate.',

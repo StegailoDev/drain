@@ -22,6 +22,7 @@ drain export  s3://backups/shop --out shop.sql                    # plain SQL of
 
 drain init     env:DATABASE_URL                           # the schema, as a short file
 drain diff     schema.drn env:DATABASE_URL                # has it changed?
+drain schema   derive-steps                               # schema.drn has changed: what about the rows?
 drain generate env:DATABASE_URL --orm drizzle --out schema.ts
 ```
 
@@ -38,8 +39,8 @@ drain generate env:DATABASE_URL --orm drizzle --out schema.ts
   new, and yet each backup is complete by itself.
 * **Encrypted** with a password or with public keys, also ones that withstand quantum
   computers. The format is that of [age](https://age-encryption.org).
-* **Reads schemas** of PostgreSQL: [into a short file](docs/schemas.md), compares two of them, and makes
-  code for Drizzle, Prisma, SQLAlchemy, GORM and sqlx, straight from a database if you like.
+* **Reads schemas** of PostgreSQL: [into short files](docs/schemas.md) that are made for people and for Git,
+  compares two of them, asks what a change means for the rows, and makes code for Drizzle, Prisma, SQLAlchemy, GORM and sqlx, straight from a database if you like.
 * **Does what it is told, once.** There is no daemon and no schedule. Cron or a systemd
   timer starts it, its options say what to store and what to keep, and the place holds
   nothing but files.

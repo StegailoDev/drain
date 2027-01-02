@@ -10,8 +10,11 @@ drain verify  PLACE[#ID]          read a backup and compare all checksums
 drain prune   PLACE… --keep N     remove old backups
 drain dump    DATABASE [FILE]     write one dump, as in shop.sql.zst, or to stdout
 drain export  ARCHIVE [--out FILE]  write plain SQL of a backup in the format drain
-drain init    DATABASE [FILE]     write its schema into a file, schema.drn by default
+drain init    DATABASE [FILE|DIR] write its schema into a file, schema.drn by default, or
+                                  into a directory with a file for each table
 drain diff    A B                 compare two schemas: databases, files, or archives
+drain schema derive-steps         write the step from the schema in Git to the one that is
+                                  there now: what becomes of the rows
 drain generate SOURCE --orm NAME  make code from the schema of a database or file
 drain tools                       show which pg_dump, mysqldump, … are there
 drain tools   ENGINE[:VERSION]…   get them before they are needed: postgres:16 mysql
@@ -28,7 +31,18 @@ others have it, and the exit status is `23`.
 `env:NAME` and `file:PATH` stand for a value that is there: for databases, places, passwords
 and keys.
 
-The commands about schemas are for PostgreSQL. They have [a page of their own](schemas.md).
+The commands about schemas are for PostgreSQL. They have [a page of their own](schemas.md):
+
+| option | default | |
+|---|---|---|
+| `--replace` | | `init`: bring the files that are there up to date; comments and order stay |
+| `--schema PATH` | `schema/` or `schema.drn` | the schema for `derive-steps` |
+| `--steps DIR` | `steps/` beside the schema | where its steps are |
+| `--from SCHEMA` | what is in Git | `derive-steps`: what the schema was: a revision, a file, a directory, an archive or a database |
+| `--name NAME` | after what has changed | `derive-steps`: what the step is called |
+| `--check` | | `generate`, `derive-steps`: write nothing, and end with `3` if something is to be done |
+| `-n`, `--dry-run` | | `derive-steps`: only print the step |
+| `--orm NAME`, `--out FILE` | | `generate`: [what code, and where](schemas.md#code) |
 
 ## What is stored
 
@@ -175,7 +189,7 @@ nothing has to be installed.
 ```sh
 drain update            # install the latest version
 drain update -n         # is there a newer one?
-drain update 0.3.0      # exactly this one, which may also be older
+drain update 0.4.0      # exactly this one, which may also be older
 ```
 
 drain downloads the release and replaces itself only if all of this is right:
@@ -231,6 +245,6 @@ What the command line says goes before the file.
 | `0` | done |
 | `1` | failed |
 | `2` | the command makes no sense |
-| `3` | `diff`: the schemas are not the same; `generate --check`: the file is out of date |
+| `3` | `diff`: the schemas are not the same; `generate --check`: the file is out of date; `schema derive-steps --check`: a step is missing, or a question is open |
 | `23` | the backup is made, but some places do not have it |
 | `130` | interrupted; no unfinished backup stays |
