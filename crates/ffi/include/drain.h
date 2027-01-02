@@ -65,10 +65,12 @@ void drain_on_progress(drain *job, drain_progress_fn callback, void *user);
  *   "export"   the archive "from", a file or a backup of the format drain, as
  *              SQL into the file "out"
  *   "list", "verify", "prune"   the backups at the place "to"
- *   "init"     the schema of the database "from" into the file "out", which is
- *              schema.drn if it is not set
+ *   "init"     the schema of the database "from" into the file or directory
+ *              "out", which is schema.drn if it is not set
  *   "diff"     compares the schemas "from" and "to", databases or files
  *   "generate" code for "orm" into the file "out", from the schema "from"
+ *   "derive-steps"  the step from "schema" as it was to what it is, into a file
+ *              in the directory "steps"
  *   "tools"    which programs of databases are there
  *
  * `result`, if not NULL, is set to what has happened as JSON, or to NULL after
@@ -76,8 +78,9 @@ void drain_on_progress(drain *job, drain_progress_fn callback, void *user);
  * job. The fields are those of `drain COMMAND --json`; list, prune and tools
  * give an array.
  *
- * "diff", and "generate" with "check", return DRAIN_OK also if two things are
- * not the same: "same" and "changed" in the result say so.
+ * "diff", and "generate" and "derive-steps" with "check", return DRAIN_OK also
+ * if two things are not the same: "same", "changed" and "questions" in the
+ * result say so.
  */
 int drain_run(drain *job, const char *command, const char **result);
 

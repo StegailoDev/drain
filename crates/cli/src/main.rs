@@ -54,8 +54,11 @@ fn main() -> ExitCode {
 
 const COMMANDS: &[&str] = &[
     "check", "backup", "list", "restore", "verify", "prune", "dump", "export", "init", "diff",
-    "generate", "tools", "keygen", "update", "guide",
+    "generate", "schema", "tools", "keygen", "update", "guide",
 ];
+
+/// What follows `drain schema`.
+const OF_SCHEMA: &[&str] = &["derive-steps"];
 
 /// Two things were compared, and they are not the same.
 const DIFFERENT: u8 = 3;
@@ -347,7 +350,7 @@ fn perform(command: &str, mut s: Settings, places: &[&str], ui: &ui::Ui) -> Resu
             }
         }
         "init" => {
-            too_many(2, "drain init DATABASE [FILE]")?;
+            too_many(2, "drain init DATABASE [FILE|DIRECTORY]")?;
             if let Some(from) = places.first() {
                 s.set("from", from)?;
             }
@@ -365,7 +368,7 @@ fn perform(command: &str, mut s: Settings, places: &[&str], ui: &ui::Ui) -> Resu
                 }
                 _ => {
                     return Err(usage(
-                        "diff needs two things to compare: databases, or files such as schema.drn",
+                        "diff needs two things to compare: databases, or schemas such as schema.drn",
                         "drain diff A B",
                     ));
                 }
@@ -383,6 +386,29 @@ fn perform(command: &str, mut s: Settings, places: &[&str], ui: &ui::Ui) -> Resu
             let generated = drain::generate(&s)?;
             ui.generated(&generated, check);
             let late = check && generated.changed;
+            return Ok(ExitCode::from(if late { DIFFERENT } else { 0 }));
+        }
+        "schema" => {
+            let form = "drain schema derive-steps [--schema FILE|DIRECTORY]";
+            match places.first() {
+                Some(name) if OF_SCHEMA.contains(name) => {}
+                Some(name) => {
+                    let hint = match nearest(name, OF_SCHEMA.iter().copied()) {
+                        Some(near) => format!("did you mean drain schema {near}?"),
+                        None => form.into(),
+                    };
+                    return Err(usage(format!("there is no command schema {name}"), &hint));
+                }
+                None => return Err(usage("schema needs to know what to do", form)),
+            }
+            if let Some(path) = places.get(1) {
+                s.set("schema", path)?;
+            }
+            too_many(2, form)?;
+            let (check, dry_run) = (s.check, s.dry_run);
+            let derived = drain::derive_steps(&s)?;
+            ui.derived(&derived, check, dry_run);
+            let late = check && !derived.is_done();
             return Ok(ExitCode::from(if late { DIFFERENT } else { 0 }));
         }
         "tools" => {

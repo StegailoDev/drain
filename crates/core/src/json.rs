@@ -5,6 +5,7 @@ use crate::code::Limit;
 use crate::code::jobs::Generated;
 use crate::jobs::{Backup, Check, Exported, Pruned, Restored, Verified};
 use crate::schema::Change;
+use crate::schema::derive::Derived;
 use crate::schema::jobs::{Diff, Init};
 use crate::tools::Tool;
 use serde_json::{Value, json};
@@ -116,10 +117,30 @@ impl Init {
         json!({
             "file": self.file.as_ref().map(|f| f.to_string_lossy()),
             "text": self.file.is_none().then(|| self.schema.to_text()),
+            "written": paths(&self.written),
+            "removed": paths(&self.removed),
             "fingerprint": self.schema.fingerprint(),
             "tables": self.schema.tables.len(),
             "as_sql": self.as_sql,
             "left_out": self.left_out,
+        })
+        .to_string()
+    }
+}
+
+fn paths(paths: &[std::path::PathBuf]) -> Value {
+    paths.iter().map(|p| p.to_string_lossy()).collect()
+}
+
+impl Derived {
+    pub fn to_json(&self) -> String {
+        json!({
+            "file": self.file.as_ref().map(|f| f.to_string_lossy()),
+            "text": self.text,
+            "from": self.from,
+            "to": self.to,
+            "questions": self.questions,
+            "changed": self.changed,
         })
         .to_string()
     }

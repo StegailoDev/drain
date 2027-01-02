@@ -274,6 +274,7 @@ fn perform(command: &str, s: &Settings) -> Result<(String, bool), Failure> {
         "init" => drain::init(s)?.to_json(),
         "diff" => drain::diff(s)?.to_json(),
         "generate" => drain::generate(s)?.to_json(),
+        "derive-steps" => drain::derive_steps(s)?.to_json(),
         other => return Err(format!("there is no command {other}").into()),
     };
     Ok((json, false))

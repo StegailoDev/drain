@@ -24,7 +24,7 @@ pub struct Token<'a> {
 }
 
 impl Token<'_> {
-    fn is(&self, text: &str) -> bool {
+    pub fn is(&self, text: &str) -> bool {
         matches!(self.kind, Kind::Word | Kind::Symbol) && self.text.eq_ignore_ascii_case(text)
     }
 

@@ -1,5 +1,6 @@
 //! What the commands do with schemas: read one, write it down, compare two.
 
+use super::files::{self, Files};
 use super::{Change, Schema};
 use crate::engine;
 use crate::error::{Context, Result, bail, err};
@@ -14,9 +15,12 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Init {
-    /// The file. `None` if there should be none: [`Schema::to_text`] is what it would
-    /// have in it.
+    /// The file or directory. `None` if there should be none: [`Schema::to_text`] is what
+    /// a file would have in it.
     pub file: Option<PathBuf>,
+    /// The files that are new or changed, and those that are not needed any more.
+    pub written: Vec<PathBuf>,
+    pub removed: Vec<PathBuf>,
     pub schema: Schema,
     /// What the format has no word for, and is in the file as SQL.
     pub as_sql: Vec<String>,
@@ -55,7 +59,9 @@ pub fn load(from: &Secret, settings: &Settings, ctx: &Ctx) -> Result<Loaded> {
         if let Some((scheme, _)) = text.split_once("://") {
             bail!(Usage, "{scheme}:// is neither a database nor a file");
         }
-        if let Some((schema, left_out)) = crate::jobs::schema_of_archive(Path::new(text), settings)?
+        let path = Path::new(text);
+        if !path.is_dir()
+            && let Some((schema, left_out)) = crate::jobs::schema_of_archive(path, settings)?
         {
             return Ok(Loaded {
                 schema: Schema::parse(&schema).context(text)?,
@@ -63,13 +69,8 @@ pub fn load(from: &Secret, settings: &Settings, ctx: &Ctx) -> Result<Loaded> {
                 left_out,
             });
         }
-        let bytes = fs::read(text).context(text)?;
-        let schema = String::from_utf8(bytes)
-            .map_err(|_| err!(Syntax, "this is no text"))
-            .and_then(|text| Schema::parse(&text))
-            .context(text)?;
         return Ok(Loaded {
-            schema,
+            schema: files::parse_at(path, &files::from_disk(path)?)?.schema,
             source: text.into(),
             left_out: Vec::new(),
         });
@@ -98,6 +99,11 @@ pub fn read(settings: &Settings, ctx: &Ctx) -> Result<Schema> {
     Ok(load(from_of(settings)?, settings, ctx)?.schema)
 }
 
+/// How a path is written in messages and files.
+pub fn shown(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
+}
+
 /// Writes a file, or leaves it as it was.
 pub fn write(path: &Path, text: &str, replace: bool) -> Result<()> {
     if !replace {
@@ -117,19 +123,49 @@ pub fn write(path: &Path, text: &str, replace: bool) -> Result<()> {
     written.context(path.display())
 }
 
+/// The files of a schema that is to be brought up to date. `None` if there are none.
+fn existing(path: &Path, replace: bool, ctx: &Ctx) -> Result<Option<Files>> {
+    let empty = |dir: fs::ReadDir| dir.flatten().next().is_none();
+    if !path.exists() || path.is_dir() && fs::read_dir(path).is_ok_and(empty) {
+        return Ok(None);
+    }
+    if !replace {
+        let e = err!(Conflict, "{} is there already", path.display());
+        return Err(e.with_hint(
+            "--replace brings it up to date, and comments stay; drain diff shows what would change",
+        ));
+    }
+    if !path.is_dir() {
+        let read = files::from_disk(path);
+        let parsed = read.and_then(|files| files::parse_at(path, &files).map(|_| files));
+        return Ok(match parsed {
+            Ok(files) => Some(files),
+            Err(e) => {
+                ctx.warn(format!("{e}; it is written anew"));
+                None
+            }
+        });
+    }
+    // Other files would be lost.
+    let hint = "--replace is for directories that have a schema and nothing else";
+    let files = files::from_disk(path).map_err(|e| e.with_hint(hint))?;
+    files::parse_at(path, &files).map_err(|e| e.with_hint(hint))?;
+    Ok(Some(files))
+}
+
 pub fn init(settings: &Settings, ctx: &Ctx) -> Result<Init> {
     let file = match &settings.out {
         Some(path) if path.as_os_str() == "-" => None,
         Some(path) => Some(path.clone()),
-        None => Some(PathBuf::from("schema.drn")),
+        None => Some(match &settings.schema {
+            Some(path) => path.clone(),
+            None => super::derive::default_path()?,
+        }),
     };
-    if let Some(path) = &file
-        && !settings.replace
-        && path.exists()
-    {
-        let e = err!(Conflict, "{} is there already", path.display());
-        return Err(e.with_hint("--replace writes over it; drain diff shows what would change"));
-    }
+    let old = match &file {
+        Some(path) => existing(path, settings.replace, ctx)?,
+        None => None,
+    };
     let Loaded {
         schema, left_out, ..
     } = load(from_of(settings)?, settings, ctx)?;
@@ -148,11 +184,44 @@ pub fn init(settings: &Settings, ctx: &Ctx) -> Result<Init> {
             as_sql.join(", ")
         ));
     }
+    let (mut written, mut removed) = (Vec::new(), Vec::new());
     if let Some(path) = &file {
-        write(path, &schema.to_text(), settings.replace)?;
+        let dir = path.is_dir() || path.extension().is_none() && !path.is_file();
+        let new = match &old {
+            Some(old) => files::update(old, &schema),
+            None if dir => files::lay_out(&schema),
+            None => Files::from([(String::new(), schema.to_text())]),
+        };
+        let old = old.unwrap_or_default();
+        let full = |inside: &str| match inside {
+            "" => path.clone(),
+            inside => path.join(inside),
+        };
+        for (inside, text) in &new {
+            if old.get(inside) == Some(text) {
+                continue;
+            }
+            let file = full(inside);
+            if let Some(dir) = file.parent().filter(|_| dir) {
+                fs::create_dir_all(dir).context(dir.display())?;
+            }
+            write(&file, text, settings.replace)?;
+            written.push(file);
+        }
+        for inside in old.keys().filter(|inside| !new.contains_key(*inside)) {
+            let file = full(inside);
+            fs::remove_file(&file).context(file.display())?;
+            // And what it was in, if it was the last there.
+            if let Some(dir) = file.parent().filter(|dir| dir != path) {
+                let _ = fs::remove_dir(dir);
+            }
+            removed.push(file);
+        }
     }
     Ok(Init {
         file,
+        written,
+        removed,
         schema,
         as_sql,
         left_out,

@@ -4,7 +4,8 @@
 use crate::Failure;
 use crate::update::Update;
 use drain::{
-    Backup, Check, Diff, Event, Exported, Generated, Init, Pruned, Restored, Run, Tool, Verified,
+    Backup, Check, Derived, Diff, Event, Exported, Generated, Init, Pruned, Restored, Run, Tool,
+    Verified,
 };
 use serde_json::json;
 use std::fmt::Write as _;
@@ -292,7 +293,48 @@ impl Ui {
         self.result("init", &i.to_json(), || {
             let tables = i.schema.tables.len();
             let s = if tables == 1 { "" } else { "s" };
-            format!("{}: {tables} table{s}", file.display())
+            let (written, removed) = (i.written.len(), i.removed.len());
+            let mut text = format!("{}: {tables} table{s}", file.display());
+            if written + removed == 0 {
+                text += ", nothing has changed";
+            } else if file.is_dir() {
+                let s = if written == 1 { "" } else { "s" };
+                let _ = write!(text, ", {written} file{s} written");
+                if removed > 0 {
+                    let _ = write!(text, ", {removed} removed");
+                }
+            }
+            text
+        });
+    }
+
+    pub fn derived(&self, d: &Derived, check: bool, dry_run: bool) {
+        self.result("derive-steps", &d.to_json(), || {
+            let Some(file) = &d.file else {
+                return "the schema is what it was: no step is needed".into();
+            };
+            if dry_run {
+                return d.text.trim_end().into();
+            }
+            let file = file.display();
+            let mut text = match (d.changed, check) {
+                (true, true) => {
+                    format!("{file} is missing or out of date: run it again without --check")
+                }
+                (true, false) => format!("{file} is written"),
+                (false, _) => format!("{file} is up to date"),
+            };
+            match d.questions.len() {
+                0 => {}
+                1 => text += "\none question is open:",
+                n => {
+                    let _ = write!(text, "\n{n} questions are open:");
+                }
+            }
+            for question in &d.questions {
+                let _ = write!(text, "\n  {question}");
+            }
+            text
         });
     }
 

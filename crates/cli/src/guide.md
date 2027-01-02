@@ -7,10 +7,10 @@ Redis and Valkey. One command does one thing and ends. It never asks, and never 
 
 1. Add `--json` to every command. Each line of stdout is an object with `event`. The last
    one is the result (`check`, `backup`, `run`, `restore`, `verify`, `prune`, `dump`, `export`, `init`,
-   `diff`, `generate`, `update`) or
+   `diff`, `derive-steps`, `generate`, `update`) or
    `{"event":"error","code":…,"message":…,"hint":…}`.
 2. Trust the exit status: 0 done, 1 failed, 2 wrong usage, 3 compared and not
-   the same (`diff`, `generate --check`), 23 some places have no backup.
+   the same (`diff`, and `generate` and `schema derive-steps` with `--check`), 23 some places have no backup.
 3. Do not put passwords into commands. Use `env:NAME` or `file:PATH` in their place:
    `drain backup env:DATABASE_URL s3://backups/shop`.
 4. `restore` refuses to touch a database with data. Only add `--replace` if the user has
@@ -47,16 +47,24 @@ drain export s3://backups/shop --out shop.sql --json                         # f
 
 ```sh
 drain init env:DATABASE_URL schema.drn --json              # its schema as a short file
+drain init env:DATABASE_URL schema --json                  # or a directory, one file for each table
 drain init env:DATABASE_URL -                              # the same to read it at once
 drain diff schema.drn env:DATABASE_URL --json              # `same`, `changes`; exit status 0 or 3
+drain schema derive-steps --json                           # after schema.drn has changed
 drain generate env:DATABASE_URL --orm drizzle --out schema.ts --json
 ```
 
+- To change the schema, edit `schema.drn` (or the files in `schema/`): it says only what the schema is now.
+  Then run `drain schema derive-steps`. It compares with Git and writes `steps/NNNN-name.drn`, where
+  `questions` are lines such as `owner: ? which value do …`. Put an answer in place of the whole question:
+  `owner: up 0` (SQL over the old row), `name: from title` (renamed), `title: drop` (its values are lost),
+  `note: none` (there are no such rows). Ask the user before any `drop`. Run it again until `questions` is empty.
+- Commit the schema and its step together. `drain schema derive-steps --check` in CI ends with 3 if one is missing.
 - `--orm` is `drizzle`, `prisma`, `sqlalchemy`, `gorm` or `sqlx`. A schema file or an archive works as well
   as a database. Do not edit what is generated; run it again. With `sqlx`, `*_queries.rs` beside it
   is for the user to edit.
 - `limits` lists what the code cannot say, such as views or checks. Tell the user about those that matter.
-- None of these changes a database, and drain cannot migrate one yet.
+- None of these changes a database, and drain cannot migrate one yet: steps are for a later version.
 
 ## Choices
 

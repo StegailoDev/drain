@@ -1,8 +1,12 @@
-//! Prints the SQL that makes the schema in a file: `schema_sql schema.drn`.
+//! Prints the SQL that makes the schema in a file or directory: `schema_sql schema.drn`.
+
+use drain::Settings;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args().nth(1).ok_or("which file?")?;
-    let schema = drain::Schema::parse(&std::fs::read_to_string(path)?)?;
+    let mut settings = Settings::default();
+    settings.set("from", &path)?;
+    let schema = drain::read_schema(&settings)?;
     print!("{}", schema.to_sql());
     Ok(())
 }

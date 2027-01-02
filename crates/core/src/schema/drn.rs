@@ -1,24 +1,26 @@
 //! The text of `schema.drn`. Nobody else knows how it looks: [`print`] makes it of a
-//! model, [`parse`] makes a model of it, and [`snippet`] shows a single thing.
+//! model, [`read`] makes a model of one or many files, and [`snippet`] shows a single
+//! thing.
 //!
-//! The first line, `drn 1`, is the version of the format. A file without it is of
-//! version 1, and every later format has to have it.
+//! The first line, `drn 2`, is the version of the format. In version 1, `a | b` in a
+//! column was an enum and not a check; drain still reads it.
 
 use super::model::*;
+use super::short::{self, EVENTS, Narrow, Runs};
 use super::text::{self, is_word};
 use crate::error::{Error, Result, err};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
+use std::ops::Range;
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+/// Longer conditions have several lines.
+const WIDTH: usize = 100;
 
-/// Lines in a table that are no columns. Columns with such a name are in quotes. Some
-/// have no meaning yet.
+/// Lines in a table that are no columns. Columns with such a name are in quotes.
 const IN_TABLE: &[&str] = &[
     "check",
     "constraint",
-    "down",
-    "drop",
     "foreign",
     "index",
     "inherits",
@@ -28,8 +30,6 @@ const IN_TABLE: &[&str] = &[
     "partition",
     "unique",
     "unlogged",
-    "up",
-    "was",
 ];
 /// What begins a line on the left, unless it stands alone there.
 const ON_TOP: &[&str] = &[
@@ -38,12 +38,13 @@ const ON_TOP: &[&str] = &[
     "enum",
     "extension",
     "function",
+    "in",
     "materialized",
-    "migration",
     "procedure",
     "schema",
     "sequence",
     "sql",
+    "step",
     "trigger",
     "view",
 ];
@@ -77,6 +78,84 @@ const TYPES: &[(&str, &str)] = &[
     ("time", "timestamptz"),
 ];
 
+/// How names are written in a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scope {
+    /// The schema of names without one: `public`, unless the file begins with `in`.
+    pub area: String,
+    /// Short names for schemas, and the schemas.
+    pub aliases: BTreeMap<String, String>,
+}
+
+impl Default for Scope {
+    fn default() -> Self {
+        Self {
+            area: "public".into(),
+            aliases: BTreeMap::new(),
+        }
+    }
+}
+
+impl Scope {
+    /// With short names for the schemas that could only be written in quotes: `billing`
+    /// for `shop.billing`. `known` ones stay as they are.
+    pub fn of(schema: &Schema, known: &BTreeMap<String, String>) -> Self {
+        let mut aliases: BTreeMap<String, String> = BTreeMap::new();
+        let real = |name: &str| schema.schemas.iter().any(|s| s.name == name);
+        for (alias, name) in known {
+            if real(name) && !real(alias) {
+                aliases.insert(alias.clone(), name.clone());
+            }
+        }
+        for s in &schema.schemas {
+            if is_plain(&s.name) || aliases.values().any(|name| *name == s.name) {
+                continue;
+            }
+            let last = |name: &str| -> String {
+                let last = name.rsplit('.').next().unwrap_or_default();
+                let plain = |c| if is_word(c) { c } else { '_' };
+                last.chars().map(plain).collect()
+            };
+            let short = last(&s.name);
+            let same = schema.schemas.iter().filter(|o| last(&o.name) == short);
+            let free = is_plain(&short) && !["pg", "public"].contains(&short.as_str());
+            if free && same.count() == 1 && !aliases.contains_key(&short) {
+                aliases.insert(short, s.name.clone());
+            }
+        }
+        Self {
+            aliases,
+            ..Self::default()
+        }
+    }
+
+    /// The same for a file with `in`.
+    pub fn inside(&self, area: &str) -> Self {
+        Self {
+            area: area.into(),
+            aliases: self.aliases.clone(),
+        }
+    }
+
+    /// What a schema is called in the files.
+    pub fn short<'a>(&'a self, schema: &'a str) -> &'a str {
+        let found = self.aliases.iter().find(|(_, name)| *name == schema);
+        found.map_or(schema, |(alias, _)| alias)
+    }
+
+    fn long(&self, name: String) -> String {
+        self.aliases.get(&name).cloned().unwrap_or(name)
+    }
+
+    pub fn named(&self, name: &Name, reserved: &[&str]) -> String {
+        if name.schema == self.area {
+            return word(&name.name, reserved);
+        }
+        let schema = word(self.short(&name.schema), reserved);
+        format!("{schema}.{}", word(&name.name, &[]))
+    }
+}
+
 // ---------------------------------------------------------------------------- print
 
 /// One thing of a schema.
@@ -102,68 +181,141 @@ pub enum Item<'a> {
     Other(&'a Other),
 }
 
-/// The text of a whole schema.
-pub fn print(schema: &Schema) -> String {
-    let mut p = Printer::new(schema);
-    p.line(0, &format!("drn {VERSION}"));
-    fn group<'a>(p: &mut Printer<'a>, items: Vec<Item<'a>>, apart: bool) {
-        for (i, item) in items.iter().enumerate() {
-            if i == 0 || apart {
-                p.out.push('\n');
-            }
-            p.item(0, item);
+impl Item<'_> {
+    /// What nothing else in a schema is called.
+    pub fn key(&self) -> String {
+        match self {
+            Self::Namespace(x) => format!("schema {}", x.name),
+            Self::Extension(x) => format!("extension {}", x.name),
+            Self::Enum(x) => format!("type {}", x.name),
+            Self::Domain(x) => format!("type {}", x.name),
+            Self::Sequence(x) => relation(&x.name),
+            Self::Table(x) | Self::WholeTable(x) => relation(&x.name),
+            Self::View(x) => relation(&x.name),
+            Self::Function(x) => format!("function {}({})", x.name, x.arguments),
+            Self::Trigger(x) => format!("trigger {} on {}", x.name, x.on),
+            Self::Other(x) => format!("{} {}", x.kind, x.name),
+            Self::Column(_, x) => format!("column {}", x.name),
+            Self::PrimaryKey(_, x) => format!("key {}", x.name),
+            Self::Unique(_, x) => format!("unique {}", x.name),
+            Self::Check(_, x) => format!("check {}", x.name),
+            Self::ForeignKey(_, x) => format!("foreign {}", x.name),
+            Self::Index(_, x) => format!("index {}", x.name),
+            Self::Constraint(x) => format!("constraint {}", x.name),
         }
     }
-    let s = schema;
-    group(
-        &mut p,
-        s.extensions.iter().map(Item::Extension).collect(),
-        false,
-    );
-    group(
-        &mut p,
-        s.schemas.iter().map(Item::Namespace).collect(),
-        false,
-    );
-    let enums = s.enums.iter().filter(|e| !p.inline.contains(&e.name));
-    let enums = enums.map(Item::Enum).collect();
-    group(&mut p, enums, false);
-    group(&mut p, s.domains.iter().map(Item::Domain).collect(), false);
-    group(
-        &mut p,
-        s.sequences.iter().map(Item::Sequence).collect(),
-        false,
-    );
-    for table in &s.tables {
-        p.out.push('\n');
-        p.table(table);
+
+    /// Whether those of its kind stand below each other without a line between them.
+    pub fn is_short(&self) -> bool {
+        matches!(
+            self,
+            Self::Namespace(_)
+                | Self::Extension(_)
+                | Self::Enum(_)
+                | Self::Domain(_)
+                | Self::Sequence(_)
+        )
     }
-    group(&mut p, s.views.iter().map(Item::View).collect(), true);
-    group(
-        &mut p,
-        s.functions.iter().map(Item::Function).collect(),
-        true,
-    );
-    group(&mut p, s.triggers.iter().map(Item::Trigger).collect(), true);
-    group(&mut p, s.other.iter().map(Item::Other).collect(), true);
+}
+
+fn relation(name: &Name) -> String {
+    format!("table, view or sequence {name}")
+}
+
+/// Everything that stands on the left of a file, in its order. Triggers are not here if
+/// they have a line in their table.
+pub fn items(s: &Schema) -> Vec<Item<'_>> {
+    let mut list: Vec<Item> = s.extensions.iter().map(Item::Extension).collect();
+    list.extend(s.schemas.iter().map(Item::Namespace));
+    list.extend(s.enums.iter().map(Item::Enum));
+    list.extend(s.domains.iter().map(Item::Domain));
+    list.extend(s.sequences.iter().map(Item::Sequence));
+    list.extend(s.tables.iter().map(Item::WholeTable));
+    list.extend(s.views.iter().map(Item::View));
+    list.extend(s.functions.iter().map(Item::Function));
+    let apart = |t: &&Trigger| s.table(&t.on).is_none() || Runs::of(t).is_none();
+    list.extend(s.triggers.iter().filter(apart).map(Item::Trigger));
+    list.extend(s.other.iter().map(Item::Other));
+    list
+}
+
+/// The beginning of a file.
+pub fn head(scope: &Scope, version: bool) -> String {
+    let mut out = String::new();
+    if version {
+        let _ = writeln!(out, "drn {VERSION}");
+    }
+    if scope.area != "public" {
+        let _ = writeln!(out, "in {}", word(scope.short(&scope.area), &[]));
+    }
+    out
+}
+
+/// The text of a whole schema.
+pub fn print(schema: &Schema) -> String {
+    print_as(schema, &Scope::of(schema, &BTreeMap::new()))
+}
+
+pub fn print_as(schema: &Schema, scope: &Scope) -> String {
+    let mut out = head(scope, true);
+    let mut before = None;
+    for item in items(schema) {
+        let kind = std::mem::discriminant(&item);
+        if !item.is_short() || before != Some(kind) {
+            out.push('\n');
+        }
+        before = Some(kind);
+        out += &write(schema, scope, &item);
+    }
+    out
+}
+
+/// The lines for a single thing of a file, each with its end.
+pub fn write<'a>(schema: &'a Schema, scope: &'a Scope, item: &Item<'a>) -> String {
+    let mut p = Printer::new(schema, scope);
+    p.item(0, item);
     p.out
 }
 
-/// The lines for a single thing, as they could be in a file.
+/// The same for the comparison of two schemas: parts of a table are on the left.
 pub fn snippet<'a>(schema: &'a Schema, item: &Item<'a>) -> String {
-    let mut p = Printer::new(schema);
-    p.item(0, item);
+    let scope = Scope::of(schema, &BTreeMap::new());
+    let mut p = Printer::new(schema, &scope);
+    match item {
+        // Nobody would write it as a check.
+        Item::Check(t, c) => match t.columns.iter().find(|x| p.narrow(t, x) == Some(c)) {
+            Some(column) => p.column(0, t, column, false),
+            None => p.item(0, item),
+        },
+        _ => p.item(0, item),
+    }
     p.out.trim_end().to_string()
+}
+
+/// A line of a table, with those that belong to it.
+pub struct Part {
+    /// What it says something about, as in [`Item::key`].
+    pub keys: Vec<String>,
+    pub text: String,
+}
+
+/// The lines below the name of a table. Triggers in `apart` are somewhere else.
+pub fn parts(schema: &Schema, scope: &Scope, table: &Table) -> Vec<Part> {
+    Printer::new(schema, scope).parts(table)
+}
+
+/// A type as a file has it.
+pub fn type_text(schema: &Schema, scope: &Scope, ty: &Type) -> String {
+    Printer::new(schema, scope).ty(ty)
 }
 
 struct Printer<'a> {
     schema: &'a Schema,
-    /// Enums that are written in the column they are called after.
-    inline: HashSet<Name>,
+    scope: &'a Scope,
     out: String,
 }
 
-fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     let mut out = String::from('"');
     for c in text.chars() {
         match c {
@@ -181,19 +333,53 @@ fn quoted(text: &str) -> String {
     out
 }
 
-/// A name as it is, or in quotes if it could be taken for something else.
-fn word(name: &str, reserved: &[&str]) -> String {
-    let plain = !name.is_empty()
-        && name.chars().all(is_word)
-        && !name.starts_with(|c: char| c.is_numeric())
-        && !reserved.contains(&name);
-    if plain { name.into() } else { quoted(name) }
+fn is_plain(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(is_word) && !name.starts_with(|c: char| c.is_numeric())
 }
 
-fn named(name: &Name, reserved: &[&str]) -> String {
+/// A name as it is, or in quotes if it could be taken for something else.
+pub fn word(name: &str, reserved: &[&str]) -> String {
+    match is_plain(name) && !reserved.contains(&name) {
+        true => name.into(),
+        false => quoted(name),
+    }
+}
+
+/// Collations are those of PostgreSQL if nothing else is said, wherever the file is in.
+fn collation(name: &Name, scope: &Scope) -> String {
     match name.is_public() {
-        true => word(&name.name, reserved),
-        false => format!("{}.{}", word(&name.schema, reserved), word(&name.name, &[])),
+        true => word(&name.name, &[]),
+        false => {
+            let schema = word(scope.short(&name.schema), &[]);
+            format!("{schema}.{}", word(&name.name, &[]))
+        }
+    }
+}
+
+/// What a comment says that is written so.
+pub fn note_of(text: &str) -> Result<String> {
+    let scope = Scope::default();
+    let mut line = Line::new("", 1, text.trim_end(), &scope);
+    match line.peek("\"") {
+        true => {
+            let text = line.string()?;
+            line.end()?;
+            Ok(text)
+        }
+        false => Ok(text.trim().into()),
+    }
+}
+
+/// How a comment is written.
+pub fn note_text(comment: &str) -> String {
+    let plain = comment.trim() == comment
+        && !comment.is_empty()
+        && !comment.starts_with('"')
+        && !comment.contains(char::is_control);
+    if plain {
+        comment.into()
+    } else {
+        quoted(comment)
     }
 }
 
@@ -229,6 +415,15 @@ fn timing(t: Timing) -> &'static str {
     }
 }
 
+fn fires(f: Fires) -> &'static str {
+    match f {
+        Fires::Usually => "",
+        Fires::Never => " disabled",
+        Fires::OnReplicas => " replica",
+        Fires::Always => " always",
+    }
+}
+
 /// What may stand behind a reference.
 fn rules(k: &ForeignKey) -> String {
     let mut out = String::new();
@@ -257,24 +452,16 @@ fn enum_of(table: &Name, column: &str) -> Name {
 }
 
 impl<'a> Printer<'a> {
-    fn new(schema: &'a Schema) -> Self {
-        let mut inline = HashSet::new();
-        for table in &schema.tables {
-            for column in &table.columns {
-                let name = enum_of(&table.name, &column.name);
-                let found = schema.find_enum(&name);
-                if *column.ty.element() == Type::named(name.clone())
-                    && found.is_some_and(|e| e.values.len() > 1 && e.comment.is_none())
-                {
-                    inline.insert(name);
-                }
-            }
-        }
+    fn new(schema: &'a Schema, scope: &'a Scope) -> Self {
         Self {
             schema,
-            inline,
+            scope,
             out: String::new(),
         }
+    }
+
+    fn named(&self, name: &Name, reserved: &[&str]) -> String {
+        self.scope.named(name, reserved)
     }
 
     fn line(&mut self, depth: usize, text: &str) {
@@ -286,17 +473,9 @@ impl<'a> Printer<'a> {
     }
 
     fn note(&mut self, depth: usize, comment: &Option<String>) {
-        let Some(comment) = comment else { return };
-        let plain = comment.trim() == comment
-            && !comment.is_empty()
-            && !comment.starts_with('"')
-            && !comment.contains(char::is_control);
-        let text = if plain {
-            comment.clone()
-        } else {
-            quoted(comment)
-        };
-        self.line(depth, &format!("note: {text}"));
+        if let Some(comment) = comment {
+            self.line(depth, &format!("note: {}", note_text(comment)));
+        }
     }
 
     fn block(&mut self, depth: usize, sql: &str) {
@@ -349,25 +528,54 @@ impl<'a> Printer<'a> {
                 // `pg.char` is the other one.
                 format!("pg.{}{}", word(name, &["char"]), brackets(args))
             }
-            Type::Named { name, args } => match self.schema.find_enum(name) {
-                Some(e) if self.inline.contains(name) => {
-                    let values = e.values.iter().map(|v| word(v, &[]));
-                    values.collect::<Vec<_>>().join(" | ")
-                }
-                _ => {
-                    let mut reserved: Vec<&str> = TYPES.iter().map(|(name, _)| *name).collect();
-                    reserved.push("pg");
-                    named(name, &reserved) + &brackets(args)
-                }
-            },
+            Type::Named { name, args } => {
+                let mut reserved: Vec<&str> = TYPES.iter().map(|(name, _)| *name).collect();
+                reserved.push("pg");
+                self.named(name, &reserved) + &brackets(args)
+            }
             Type::List(of) => format!("[{}]", self.ty(of)),
         }
     }
 
-    fn value(&self, value: &Value, ty: &Type) -> String {
+    /// The type of a column with what it may hold: `bigint(> 0)`.
+    fn narrowed(&self, ty: &Type, narrow: &Narrow) -> String {
+        let plain = self.ty(ty);
+        let range = match narrow {
+            Narrow::Words(words) => {
+                let words = words.iter().map(|w| word(w, &[]));
+                return words.collect::<Vec<_>>().join(" | ");
+            }
+            Narrow::Side { operator, number } => format!("{operator} {number}"),
+            Narrow::Between(low, high) => format!("{low}..{high}"),
+        };
+        match plain.strip_suffix(')') {
+            Some(open) => format!("{open}, {range})"),
+            None => format!("{plain}({range})"),
+        }
+    }
+
+    /// The check that is written within the type of a column.
+    fn narrow<'t>(&self, t: &'t Table, c: &Column) -> Option<&'t Check> {
+        if self.reference(t, c).is_some() {
+            return None;
+        }
+        t.checks.iter().find(|x| {
+            !x.no_inherit
+                && !x.not_valid
+                && x.comment.is_none()
+                && x.name == x.usual_name(&t.name.name, &t.columns)
+                && Narrow::of(&x.expression, &c.name, &c.ty).is_some()
+        })
+    }
+
+    /// In an enum, or one of a few words, a text needs no quotes.
+    fn value(&self, value: &Value, ty: &Type, words: Option<&Narrow>) -> String {
         let an_enum = match ty {
             Type::Named { name, .. } => self.schema.find_enum(name).is_some(),
-            _ => false,
+            _ => match (words, value) {
+                (Some(Narrow::Words(words)), Value::Text(t)) => words.contains(t),
+                _ => false,
+            },
         };
         match value {
             Value::Bool(b) => b.to_string(),
@@ -388,13 +596,13 @@ impl<'a> Printer<'a> {
             .table(&k.table)
             .and_then(|t| t.primary_key.as_ref());
         match key.is_some_and(|key| key.columns == k.target) {
-            true => named(&k.table, &[]),
-            false => format!("{}({})", named(&k.table, &[]), words(&k.target)),
+            true => self.named(&k.table, &[]),
+            false => format!("{}({})", self.named(&k.table, &[]), words(&k.target)),
         }
     }
 
     /// A foreign key that can stand in the line of its column, in place of the type.
-    fn reference(&self, t: &'a Table, c: &Column) -> Option<&'a ForeignKey> {
+    fn reference<'t>(&self, t: &'t Table, c: &Column) -> Option<&'t ForeignKey> {
         let fits = |k: &&ForeignKey| {
             let target = self.schema.table(&k.table);
             let to = target.and_then(|t| t.column(k.target.first()?));
@@ -420,9 +628,15 @@ impl<'a> Printer<'a> {
     fn column(&mut self, depth: usize, t: &Table, c: &Column, alone: bool) {
         let mut out = format!("{}: ", word(&c.name, IN_TABLE));
         let reference = if alone { None } else { self.reference(t, c) };
-        out += &match reference {
-            Some(k) => format!("-> {}", self.target(k)),
-            None => self.ty(&c.ty),
+        let check = if alone { None } else { self.narrow(t, c) };
+        let narrow = check.and_then(|x| Narrow::of(&x.expression, &c.name, &c.ty));
+        out += &match (reference, &narrow) {
+            (Some(k), _) => format!("-> {}", self.target(k)),
+            (_, Some(narrow @ Narrow::Words(_))) if c.nullable => {
+                format!("({})", self.narrowed(&c.ty, narrow))
+            }
+            (_, Some(narrow)) => self.narrowed(&c.ty, narrow),
+            _ => self.ty(&c.ty),
         };
         if c.nullable {
             out.push('?');
@@ -445,8 +659,8 @@ impl<'a> Printer<'a> {
         if let Some(k) = reference {
             out += &rules(k);
         }
-        if let Some(collation) = &c.collation {
-            let _ = write!(out, " collate {}", named(collation, &[]));
+        if let Some(name) = &c.collation {
+            let _ = write!(out, " collate {}", collation(name, self.scope));
         }
         if let Some(a) = &c.auto {
             out += match a.kind {
@@ -457,11 +671,11 @@ impl<'a> Printer<'a> {
             out += &sequence_options(&a.options);
             let usual = default_name(&t.name.name, &[&c.name], "seq");
             if a.sequence != Name::new(&t.name.schema, usual) {
-                let _ = write!(out, " name {}", named(&a.sequence, &[]));
+                let _ = write!(out, " name {}", self.named(&a.sequence, &[]));
             }
         }
         if let Some(value) = &c.default {
-            let _ = write!(out, " = {}", self.value(value, &c.ty));
+            let _ = write!(out, " = {}", self.value(value, &c.ty, narrow.as_ref()));
         }
         if let Some(computed) = &c.computed {
             let how = if computed.stored {
@@ -475,36 +689,112 @@ impl<'a> Printer<'a> {
         self.note(depth + 1, &c.comment);
     }
 
-    fn table(&mut self, t: &'a Table) {
-        self.item(0, &Item::Table(t));
+    /// All below the name of a table.
+    fn parts(&mut self, t: &'a Table) -> Vec<Part> {
+        let mut parts = Vec::new();
+        let outer = std::mem::take(&mut self.out);
+        let mut add = |p: &mut Self, keys: Vec<String>| {
+            let text = std::mem::take(&mut p.out);
+            if !text.is_empty() {
+                parts.push(Part { keys, text });
+            }
+        };
+        self.note(1, &t.comment);
+        add(self, vec!["note".into()]);
+        if t.unlogged {
+            self.line(1, "unlogged");
+        }
+        add(self, vec!["unlogged".into()]);
+        if let Some((of, rows)) = &t.partition_of {
+            let out = format!("partition of {}: {rows}", self.named(of, &[]));
+            self.line(1, &out);
+        }
+        add(self, vec!["partition of".into()]);
+        if let Some(by) = &t.partition_by {
+            self.line(1, &format!("partition by: {by}"));
+        }
+        add(self, vec!["partition by".into()]);
+        if !t.inherits.is_empty() {
+            let from: Vec<_> = t.inherits.iter().map(|n| self.named(n, &[])).collect();
+            self.line(1, &format!("inherits: {}", from.join(", ")));
+        }
+        add(self, vec!["inherits".into()]);
+        if !t.options.is_empty() {
+            self.line(1, &format!("options: {}", t.options.join(", ")));
+        }
+        add(self, vec!["options".into()]);
+        // What the line of a column says besides.
+        let mut said: HashSet<String> = HashSet::new();
         for c in &t.columns {
+            let own =
+                |k: &Key, suffix: &str| k.columns == [c.name.as_str()] && Self::short(t, k, suffix);
+            let mut keys = vec![Item::Column(t, c).key()];
+            let primary = t.primary_key.iter().filter(|k| own(k, "pkey"));
+            keys.extend(primary.map(|k| Item::PrimaryKey(t, k).key()));
+            let unique = t.uniques.iter().filter(|k| own(k, "key"));
+            keys.extend(unique.map(|k| Item::Unique(t, k).key()));
+            let reference = self.reference(t, c);
+            keys.extend(reference.map(|k| Item::ForeignKey(t, k).key()));
+            let check = self.narrow(t, c);
+            keys.extend(check.map(|x| Item::Check(t, x).key()));
+            said.extend(keys.iter().cloned());
             self.column(1, t, c, false);
+            add(self, keys);
         }
-        if let Some(k) = &t.primary_key
-            && (!Self::short(t, k, "pkey") || t.column(&k.columns[0]).is_none())
-        {
-            self.item(1, &Item::PrimaryKey(t, k));
-        }
-        for k in &t.uniques {
-            if !Self::short(t, k, "key") || t.column(&k.columns[0]).is_none() {
-                self.item(1, &Item::Unique(t, k));
+        let mut list: Vec<Item> = Vec::new();
+        list.extend(t.primary_key.iter().map(|k| Item::PrimaryKey(t, k)));
+        list.extend(t.uniques.iter().map(|k| Item::Unique(t, k)));
+        list.extend(t.checks.iter().map(|c| Item::Check(t, c)));
+        list.extend(t.foreign_keys.iter().map(|k| Item::ForeignKey(t, k)));
+        list.extend(t.constraints.iter().map(Item::Constraint));
+        list.extend(t.indexes.iter().map(|i| Item::Index(t, i)));
+        for item in list {
+            let key = item.key();
+            if !said.contains(&key) {
+                self.item(1, &item);
+                add(self, vec![key]);
             }
         }
-        for c in &t.checks {
-            self.item(1, &Item::Check(t, c));
-        }
-        for k in &t.foreign_keys {
-            let inline = t.columns.iter().filter_map(|c| self.reference(t, c));
-            if !inline.into_iter().any(|found| found == k) {
-                self.item(1, &Item::ForeignKey(t, k));
+        for trigger in self.schema.triggers.iter().filter(|x| x.on == t.name) {
+            if let Some(runs) = Runs::of(trigger) {
+                self.runs(1, trigger, &runs);
+                add(self, vec![format!("trigger {}", trigger.name)]);
             }
         }
-        for c in &t.constraints {
-            self.item(1, &Item::Constraint(c));
+        self.out = outer;
+        parts
+    }
+
+    /// `before insert or update: f()`
+    fn runs(&mut self, depth: usize, t: &Trigger, runs: &Runs) {
+        let mut out = String::new();
+        if t.name != runs.function.name {
+            let _ = write!(out, "trigger {} ", word(&t.name, &[]));
         }
-        for i in &t.indexes {
-            self.item(1, &Item::Index(t, i));
+        out += if runs.before { "before" } else { "after" };
+        let events = EVENTS.iter().zip(runs.events).filter(|(_, is)| *is);
+        for (i, (event, _)) in events.enumerate() {
+            let _ = write!(out, "{} {event}", if i > 0 { " or" } else { "" });
+            if *event == "update" && !runs.columns.is_empty() {
+                let _ = write!(out, " of {}", words(&runs.columns));
+            }
         }
+        out += match runs.constraint {
+            None => "",
+            Some(Timing::Immediate) => " constraint",
+            Some(Timing::Deferrable) => " deferrable",
+            Some(Timing::Deferred) => " at commit",
+        };
+        if runs.per_statement {
+            out += " per statement";
+        }
+        out += fires(t.fires);
+        if let Some(when) = &runs.when {
+            let _ = write!(out, " when {when}");
+        }
+        let function = self.named(&runs.function, &[]);
+        self.line(depth, &format!("{out}: {function}({})", runs.arguments));
+        self.note(depth + 1, &t.comment);
     }
 
     fn key(&mut self, depth: usize, kind: &str, k: &Key, usual: &str) {
@@ -535,7 +825,16 @@ impl<'a> Printer<'a> {
         if c.not_valid {
             out += " not valid";
         }
-        self.line(depth, &format!("{out}: {}", c.expression));
+        let whole = format!("{out}: {}", c.expression);
+        match &short::lines(&c.expression)[..] {
+            lines if lines.len() > 1 && 2 * depth + whole.chars().count() > WIDTH => {
+                self.line(depth, &format!("{out}:"));
+                for line in lines {
+                    self.line(depth + 1, line);
+                }
+            }
+            _ => self.line(depth, &whole),
+        }
         self.note(depth + 1, &c.comment);
     }
 
@@ -558,8 +857,8 @@ impl<'a> Printer<'a> {
                 IndexOf::Column(name) => word(name, &[]),
                 IndexOf::Expression(sql) => format!("({sql})"),
             };
-            if let Some(collation) = &p.collation {
-                let _ = write!(part, " collate {}", named(collation, &[]));
+            if let Some(name) = &p.collation {
+                let _ = write!(part, " collate {}", collation(name, self.scope));
             }
             if let Some(class) = &p.class {
                 let _ = write!(part, " class {}", word(class, &[]));
@@ -589,7 +888,14 @@ impl<'a> Printer<'a> {
         let inside = depth + 1;
         match item {
             Item::Namespace(s) => {
-                self.line(depth, &format!("schema {}", word(&s.name, &[])));
+                let name = word(&s.name, &[]);
+                self.line(
+                    depth,
+                    &match self.scope.short(&s.name) {
+                        short if short != s.name => format!("schema {short} = {name}"),
+                        _ => format!("schema {name}"),
+                    },
+                );
                 self.note(inside, &s.comment);
             }
             Item::Extension(e) => {
@@ -601,20 +907,20 @@ impl<'a> Printer<'a> {
             }
             Item::Enum(e) => {
                 let values: Vec<_> = e.values.iter().map(|v| word(v, &[])).collect();
-                let out = format!("enum {}: {}", named(&e.name, &[]), values.join(" | "));
+                let out = format!("enum {}: {}", self.named(&e.name, &[]), values.join(" | "));
                 self.line(depth, out.trim_end());
                 self.note(inside, &e.comment);
             }
             Item::Domain(d) => {
-                let mut out = format!("domain {}: {}", named(&d.name, &[]), self.ty(&d.ty));
+                let mut out = format!("domain {}: {}", self.named(&d.name, &[]), self.ty(&d.ty));
                 if d.nullable {
                     out.push('?');
                 }
-                if let Some(collation) = &d.collation {
-                    let _ = write!(out, " collate {}", named(collation, &[]));
+                if let Some(name) = &d.collation {
+                    let _ = write!(out, " collate {}", collation(name, self.scope));
                 }
                 if let Some(value) = &d.default {
-                    let _ = write!(out, " = {}", self.value(value, &d.ty));
+                    let _ = write!(out, " = {}", self.value(value, &d.ty, None));
                 }
                 self.line(depth, &out);
                 self.note(inside, &d.comment);
@@ -624,41 +930,31 @@ impl<'a> Printer<'a> {
                 }
             }
             Item::Sequence(s) => {
-                let mut out = format!("sequence {}: {}", named(&s.name, &[]), self.ty(&s.ty));
+                let mut out = format!("sequence {}: {}", self.named(&s.name, &[]), self.ty(&s.ty));
                 out += &sequence_options(&s.options);
                 if let Some((table, column)) = &s.owned_by {
                     let _ = write!(
                         out,
                         " owned by {}({})",
-                        named(table, &[]),
+                        self.named(table, &[]),
                         word(column, &[])
                     );
                 }
                 self.line(depth, &out);
                 self.note(inside, &s.comment);
             }
-            Item::Table(t) => {
-                self.line(depth, &named(&t.name, ON_TOP));
-                self.note(inside, &t.comment);
-                if t.unlogged {
-                    self.line(inside, "unlogged");
-                }
-                if let Some((of, rows)) = &t.partition_of {
-                    let out = format!("partition of {}: {rows}", named(of, &[]));
-                    self.line(inside, &out);
-                }
-                if let Some(by) = &t.partition_by {
-                    self.line(inside, &format!("partition by: {by}"));
-                }
-                if !t.inherits.is_empty() {
-                    let from: Vec<_> = t.inherits.iter().map(|n| named(n, &[])).collect();
-                    self.line(inside, &format!("inherits: {}", from.join(", ")));
-                }
-                if !t.options.is_empty() {
-                    self.line(inside, &format!("options: {}", t.options.join(", ")));
+            // Only what belongs to none of its parts.
+            Item::Table(t) | Item::WholeTable(t) => {
+                self.line(depth, &self.named(&t.name, ON_TOP));
+                let part =
+                    |p: &Part| !p.keys[0].contains(' ') || p.keys[0].starts_with("partition");
+                let whole = matches!(item, Item::WholeTable(_));
+                for p in self.parts(t) {
+                    if whole || part(&p) {
+                        self.out += &p.text;
+                    }
                 }
             }
-            Item::WholeTable(t) => self.table(t),
             Item::Column(t, c) => self.column(depth, t, c, true),
             Item::PrimaryKey(t, k) => {
                 let usual = default_name(&t.name.name, &[] as &[&str], "pkey");
@@ -694,7 +990,7 @@ impl<'a> Printer<'a> {
                 } else {
                     "view"
                 };
-                self.line(depth, &format!("{kind} {}", named(&v.name, &[])));
+                self.line(depth, &format!("{kind} {}", self.named(&v.name, &[])));
                 self.note(inside, &v.comment);
                 if !v.options.is_empty() {
                     self.line(inside, &format!("options: {}", v.options.join(", ")));
@@ -707,21 +1003,18 @@ impl<'a> Printer<'a> {
             }
             Item::Function(f) => {
                 let kind = if f.procedure { "procedure" } else { "function" };
-                let out = format!("{kind} {}({})", named(&f.name, &[]), f.arguments);
+                let out = format!("{kind} {}({})", self.named(&f.name, &[]), f.arguments);
                 self.line(depth, &out);
                 self.note(inside, &f.comment);
                 self.line(inside, "sql:");
                 self.block(inside + 1, &f.definition);
             }
             Item::Trigger(t) => {
-                let fires = match t.fires {
-                    Fires::Usually => "",
-                    Fires::Never => " disabled",
-                    Fires::OnReplicas => " replica",
-                    Fires::Always => " always",
-                };
-                let (name, on) = (word(&t.name, &[]), named(&t.on, &[]));
-                self.line(depth, &format!("trigger {name} on {on}{fires}"));
+                if let (true, Some(runs)) = (self.schema.table(&t.on).is_some(), Runs::of(t)) {
+                    return self.runs(depth, t, &runs);
+                }
+                let (name, on) = (word(&t.name, &[]), self.named(&t.on, &[]));
+                self.line(depth, &format!("trigger {name} on {on}{}", fires(t.fires)));
                 self.note(inside, &t.comment);
                 self.line(inside, "sql:");
                 self.block(inside + 1, &t.definition);
@@ -737,59 +1030,222 @@ impl<'a> Printer<'a> {
 
 // ---------------------------------------------------------------------------- parse
 
+/// A file with a part of a schema, or all of it.
+#[derive(Clone, Copy)]
+pub struct File<'a> {
+    /// Nothing, if the text comes from no file of its own.
+    pub path: &'a str,
+    pub text: &'a str,
+}
+
+/// Where something stands.
+#[derive(Clone, Debug)]
+pub struct Place {
+    /// See [`Item::key`].
+    pub key: String,
+    pub file: usize,
+    /// From its first to behind its last one, counted from 0.
+    pub lines: Range<usize>,
+    /// Of a table: what it has, and how far to the right that is.
+    pub parts: Vec<PartPlace>,
+    pub indent: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct PartPlace {
+    pub keys: Vec<String>,
+    pub line: usize,
+    /// At the end of the line, with its `#`.
+    pub comment: Option<String>,
+}
+
+pub struct Read {
+    pub schema: Schema,
+    /// One for each file.
+    pub scopes: Vec<Scope>,
+    pub places: Vec<Place>,
+}
+
 /// The schema that a text describes.
 pub fn parse(source: &str) -> Result<Schema> {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let file = File {
+        path: "",
+        text: source,
+    };
+    Ok(read(&[file])?.schema)
+}
+
+/// The schema that all files describe together.
+pub fn read(files: &[File]) -> Result<Read> {
+    let files: Vec<File> = files
+        .iter()
+        .map(|f| File {
+            text: f.text.strip_prefix('\u{feff}').unwrap_or(f.text),
+            ..*f
+        })
+        .collect();
+    let scopes = scopes(&files)?;
     let mut parser = Parser {
-        lines: source.lines().collect(),
+        file: "",
+        lines: Vec::new(),
         next: 0,
+        enums: false,
+        scope: &scopes[0],
         schema: Schema::default(),
         references: Vec::new(),
         keys: Vec::new(),
         types: Vec::new(),
         seen: HashMap::new(),
+        place: None,
     };
-    parser.version()?;
-    while let Some(line) = parser.line(0)? {
-        parser.top(line)?;
+    let mut places = Vec::new();
+    for (number, file) in files.iter().enumerate() {
+        parser.file = file.path;
+        parser.scope = &scopes[number];
+        if file.path.ends_with(".sql") {
+            for (lines, function) in super::files::functions(file.text)
+                .map_err(|(line, message)| parser.at_line(line).error(message))?
+            {
+                let key = Item::Function(&function).key();
+                parser.once(parser.at_line(lines.start), key)?;
+                parser.schema.functions.push(function);
+                places.extend(parser.placed(number, lines));
+            }
+            continue;
+        }
+        parser.lines = file.text.lines().collect();
+        parser.next = 0;
+        parser.head()?;
+        while let Some(line) = parser.line(0)? {
+            let start = line.number - 1;
+            parser.top(line)?;
+            // Comments behind it belong to what follows.
+            let mut end = parser.next;
+            while end > start + 1 {
+                let last = parser.lines[end - 1];
+                if !last.trim().is_empty() && !last.starts_with('#') {
+                    break;
+                }
+                end -= 1;
+            }
+            places.extend(parser.placed(number, start..end));
+        }
     }
     parser.resolve()?;
     let mut schema = parser.schema;
     schema.sort();
-    Ok(schema)
+    Ok(Read {
+        schema,
+        scopes,
+        places,
+    })
+}
+
+/// How names are written in each file. Short names hold for all of them.
+fn scopes(files: &[File]) -> Result<Vec<Scope>> {
+    let empty = Scope::default();
+    let mut all = Scope::default();
+    let mut areas = Vec::new();
+    for file in files {
+        let mut area = None;
+        if file.path.ends_with(".sql") {
+            areas.push(area);
+            continue;
+        }
+        let mut first = true;
+        for (number, text) in file.text.lines().enumerate() {
+            let mut line = Line::new(file.path, number + 1, text.trim_end(), &empty);
+            line.skip();
+            if line.rest().is_empty() || text.starts_with(' ') {
+                continue;
+            }
+            let at = line.at();
+            if first && line.eat_word("in") && !line.peek(":") && !line.rest().is_empty() {
+                area = Some(line.name("a schema")?);
+            } else if line.eat_word("schema")
+                && !line.rest().is_empty()
+                && let Ok(short) = line.name("")
+                && line.eat("=")
+            {
+                let name = line.name("the name of the schema")?;
+                if ["pg", "public"].contains(&short.as_str())
+                    || all.aliases.insert(short.clone(), name).is_some()
+                {
+                    return Err(at.error(format_args!("{short} is the name of another schema")));
+                }
+            }
+            first &= line.text.starts_with("drn ");
+        }
+        areas.push(area);
+    }
+    let scope = |area: Option<String>| match area {
+        Some(area) => all.inside(&all.long(area)),
+        None => all.clone(),
+    };
+    Ok(areas.into_iter().map(scope).collect())
 }
 
 /// A place in the text, for messages.
 #[derive(Clone, Copy, Debug)]
-struct At {
+pub struct At<'a> {
+    file: &'a str,
     line: usize,
     column: usize,
 }
 
-impl At {
-    fn error(self, message: impl std::fmt::Display) -> Error {
-        let Self { line, column } = self;
-        err!(Syntax, "line {line}, column {column}: {message}")
+impl At<'_> {
+    pub fn error(self, message: impl std::fmt::Display) -> Error {
+        let Self { file, line, column } = self;
+        let file = if file.is_empty() {
+            String::new()
+        } else {
+            format!("{file}: ")
+        };
+        err!(Syntax, "{file}line {line}, column {column}: {message}")
     }
 }
 
 /// A line that is being read.
-struct Line<'a> {
-    number: usize,
-    text: &'a str,
+pub struct Line<'a> {
+    file: &'a str,
+    pub number: usize,
+    pub text: &'a str,
     pos: usize,
-    indent: usize,
+    pub indent: usize,
+    scope: &'a Scope,
+    /// What stands behind a `#` at its end, with it.
+    pub comment: Option<&'a str>,
 }
 
 /// A type as it is written, before all tables are known.
 enum Written {
     Type(Type),
-    Enum { values: Vec<String>, list: bool },
-    Reference { table: Name, column: Option<String> },
+    /// `free | pro`
+    Words(Vec<String>),
+    /// The same in a list, which only version 1 had.
+    ListOf(Vec<String>),
+    Narrow(Type, Narrow),
+    Reference {
+        table: Name,
+        column: Option<String>,
+    },
 }
 
 impl<'a> Line<'a> {
-    fn rest(&self) -> &'a str {
+    pub fn new(file: &'a str, number: usize, text: &'a str, scope: &'a Scope) -> Self {
+        let indent = text.len() - text.trim_start().len();
+        Self {
+            file,
+            number,
+            text,
+            pos: indent,
+            indent,
+            scope,
+            comment: None,
+        }
+    }
+
+    pub fn rest(&self) -> &'a str {
         &self.text[self.pos..]
     }
 
@@ -799,26 +1255,28 @@ impl<'a> Line<'a> {
         // Behind a space, so that `a#b` is no comment.
         let free = self.pos == 0 || self.text[..self.pos].ends_with(char::is_whitespace);
         if free && self.rest().starts_with('#') {
+            self.comment = Some(self.rest());
             self.pos = self.text.len();
         }
     }
 
     /// Where the next thing is.
-    fn at(&self) -> At {
+    pub fn at(&self) -> At<'a> {
         let rest = self.rest();
         let pos = self.pos + rest.len() - rest.trim_start().len();
         At {
+            file: self.file,
             line: self.number,
             column: self.text[..pos].chars().count() + 1,
         }
     }
 
-    fn error(&self, message: impl std::fmt::Display) -> Error {
+    pub fn error(&self, message: impl std::fmt::Display) -> Error {
         self.at().error(message)
     }
 
     /// An error that says what is there instead.
-    fn expected(&mut self, what: &str) -> Error {
+    pub fn expected(&mut self, what: &str) -> Error {
         self.skip();
         let found: String = self
             .rest()
@@ -831,12 +1289,12 @@ impl<'a> Line<'a> {
         }
     }
 
-    fn peek(&mut self, symbol: &str) -> bool {
+    pub fn peek(&mut self, symbol: &str) -> bool {
         self.skip();
         self.rest().starts_with(symbol)
     }
 
-    fn eat(&mut self, symbol: &str) -> bool {
+    pub fn eat(&mut self, symbol: &str) -> bool {
         let found = self.peek(symbol);
         if found {
             self.pos += symbol.len();
@@ -844,7 +1302,7 @@ impl<'a> Line<'a> {
         found
     }
 
-    fn need(&mut self, symbol: &str) -> Result<()> {
+    pub fn need(&mut self, symbol: &str) -> Result<()> {
         match self.eat(symbol) {
             true => Ok(()),
             false => Err(self.expected(symbol)),
@@ -852,7 +1310,7 @@ impl<'a> Line<'a> {
     }
 
     /// The next word without quotes, if there is one.
-    fn plain(&mut self) -> Option<&'a str> {
+    pub fn plain(&mut self) -> Option<&'a str> {
         self.skip();
         let rest = self.rest();
         let end = rest.find(|c: char| !is_word(c)).unwrap_or(rest.len());
@@ -860,7 +1318,7 @@ impl<'a> Line<'a> {
     }
 
     /// Takes this word if it is the next one.
-    fn eat_word(&mut self, word: &str) -> bool {
+    pub fn eat_word(&mut self, word: &str) -> bool {
         let found = self.plain() == Some(word);
         if found {
             self.pos += word.len();
@@ -920,7 +1378,7 @@ impl<'a> Line<'a> {
     }
 
     /// A name, with quotes or without.
-    fn name(&mut self, what: &str) -> Result<String> {
+    pub fn name(&mut self, what: &str) -> Result<String> {
         if self.peek("\"") {
             return self.string();
         }
@@ -934,13 +1392,32 @@ impl<'a> Line<'a> {
     }
 
     /// `items` or `app.items`.
-    fn full_name(&mut self, what: &str) -> Result<Name> {
+    pub fn full_name(&mut self, what: &str) -> Result<Name> {
         let first = self.name(what)?;
+        if !self.rest().starts_with('.') {
+            return Ok(Name::new(&self.scope.area, first));
+        }
+        self.pos += 1;
+        Ok(Name::new(self.scope.long(first), self.name(what)?))
+    }
+
+    /// Without a schema, it is one of PostgreSQL.
+    fn collation(&mut self) -> Result<Name> {
+        let first = self.name("a collation")?;
         if !self.rest().starts_with('.') {
             return Ok(Name::public(first));
         }
         self.pos += 1;
-        Ok(Name::new(first, self.name(what)?))
+        Ok(Name::new(self.scope.long(first), self.name("a collation")?))
+    }
+
+    /// The same, if the next character is no colon: a column may be called like the
+    /// word that begins another kind of line.
+    fn begins(&mut self, word: &str) -> bool {
+        let before = self.pos;
+        let found = self.eat_word(word) && !self.peek(":");
+        self.pos = before;
+        found
     }
 
     fn names(&mut self, what: &str) -> Result<Vec<String>> {
@@ -987,9 +1464,21 @@ impl<'a> Line<'a> {
         }
     }
 
-    /// The rest of the line, as SQL.
-    fn sql(&mut self) -> Result<String> {
-        let rest = self.rest().trim();
+    /// The rest of the line, as SQL. `#` is an operator there, so a comment has to have two
+    /// spaces before it, which PostgreSQL never prints.
+    pub fn sql(&mut self) -> Result<String> {
+        let mut rest = self.rest().trim();
+        let mut at = 0;
+        let mut wide = false;
+        for token in text::tokens(rest) {
+            if wide && token.text.starts_with('#') {
+                self.comment = Some(&rest[at..]);
+                rest = rest[..at].trim_end();
+                break;
+            }
+            wide = token.kind == text::Kind::Space && token.text.len() > 1;
+            at += token.text.len();
+        }
         if rest.is_empty() {
             return Err(self.error("expected SQL, but the line ends"));
         }
@@ -1005,7 +1494,7 @@ impl<'a> Line<'a> {
         Ok(options)
     }
 
-    fn end(&mut self) -> Result<()> {
+    pub fn end(&mut self) -> Result<()> {
         self.skip();
         match self.rest().is_empty() {
             true => Ok(()),
@@ -1090,6 +1579,20 @@ impl<'a> Line<'a> {
         Ok(self.timing(&mut k.timing))
     }
 
+    /// `free | pro | team` after the first one.
+    fn words(&mut self, first: String) -> Result<Vec<String>> {
+        let mut words = vec![first];
+        while self.eat("|") {
+            let at = self.at();
+            let word = self.name("a word")?;
+            if words.contains(&word) {
+                return Err(at.error(format_args!("{word} is there twice")));
+            }
+            words.push(word);
+        }
+        Ok(words)
+    }
+
     fn ty(&mut self) -> Result<Written> {
         if self.eat("->") {
             let table = self.full_name("a table")?;
@@ -1112,35 +1615,30 @@ impl<'a> Line<'a> {
             self.need("]")?;
             return match of {
                 Written::Type(ty) => Ok(Written::Type(Type::List(Box::new(ty)))),
-                Written::Enum {
-                    values,
-                    list: false,
-                } => Ok(Written::Enum { values, list: true }),
-                Written::Enum { .. } => {
-                    Err(at.error("a list of lists is a list: write only one ["))
+                Written::Words(words) => Ok(Written::ListOf(words)),
+                Written::ListOf(_) => Err(at.error("a list of lists is a list: write only one [")),
+                Written::Narrow(..) => {
+                    Err(at.error("what is in a list needs a check of its own, or a domain"))
                 }
                 Written::Reference { .. } => {
                     Err(at.error("a list cannot belong to rows of another table"))
                 }
             };
         }
+        if self.eat("(") {
+            let first = self.name("a word")?;
+            if !self.peek("|") {
+                return Err(self.expected("|"));
+            }
+            let words = self.words(first)?;
+            self.need(")")?;
+            return Ok(Written::Words(words));
+        }
         let in_quotes = self.peek("\"");
         let at = self.at();
         let first = self.name("a type")?;
         if self.peek("|") {
-            let mut values = vec![first];
-            while self.eat("|") {
-                let at = self.at();
-                let value = self.name("a word")?;
-                if values.contains(&value) {
-                    return Err(at.error(format_args!("{value} is there twice")));
-                }
-                values.push(value);
-            }
-            return Ok(Written::Enum {
-                values,
-                list: false,
-            });
+            return self.words(first).map(Written::Words);
         }
         let args = |line: &mut Self| match line.rest().starts_with('(') {
             true => line.brackets().map(Some),
@@ -1152,7 +1650,7 @@ impl<'a> Line<'a> {
             let second = self.name("a type")?;
             let args = args(self)?;
             if first != "pg" || in_quotes {
-                let name = Name::new(first, second);
+                let name = Name::new(self.scope.long(first), second);
                 return Ok(Written::Type(Type::Named { name, args }));
             }
             return Ok(Written::Type(match second.as_str() {
@@ -1162,11 +1660,29 @@ impl<'a> Line<'a> {
         }
         let args = args(self)?;
         let known = TYPES.iter().find(|(name, _)| *name == first && !in_quotes);
+        // `decimal(12, 2, >= 0)`: what it may hold comes last.
+        let mut args = args;
+        let mut narrow = None;
+        if let (Some(_), Some(all)) = (known, &args) {
+            let (before, last) = match all.rsplit_once(',') {
+                Some((before, last)) => (Some(before.trim().to_string()), last),
+                None => (None, &all[..]),
+            };
+            if last.contains(['<', '>']) || last.contains("..") {
+                let Some(range) = Narrow::range(last) else {
+                    return Err(at.error(format_args!(
+                        "expected a limit such as {first}(> 0) or {first}(1..80), not {last}"
+                    )));
+                };
+                narrow = Some(range);
+                args = before;
+            }
+        }
         let ty = match (known, &args) {
             (Some(("str", _)), Some(n)) => text::catalog_type("varchar", Some(n)),
             (Some((_, name)), args) => text::catalog_type(name, args.as_deref()),
             (None, _) => {
-                let name = Name::public(first);
+                let name = Name::new(&self.scope.area, first);
                 return Ok(Written::Type(Type::Named { name, args }));
             }
         };
@@ -1179,7 +1695,13 @@ impl<'a> Line<'a> {
         if args.is_some() && !takes(&ty) {
             return Err(at.error(format_args!("{first} cannot have that in brackets")));
         }
-        Ok(Written::Type(ty))
+        match narrow {
+            Some(narrow) if narrow.fits(&ty) => Ok(Written::Narrow(ty, narrow)),
+            Some(_) => Err(at.error(format_args!(
+                "{first} cannot have such a limit: write a line with check"
+            ))),
+            None => Ok(Written::Type(ty)),
+        }
     }
 
     fn value(&mut self) -> Result<Value> {
@@ -1217,8 +1739,8 @@ impl<'a> Line<'a> {
 }
 
 /// A foreign key that waits for its target.
-struct Reference {
-    at: At,
+struct Reference<'a> {
+    at: At<'a>,
     table: usize,
     key: usize,
     /// The column that gets the type of the target.
@@ -1226,19 +1748,51 @@ struct Reference {
 }
 
 struct Parser<'a> {
+    file: &'a str,
     lines: Vec<&'a str>,
     next: usize,
+    /// Version 1, where `free | pro` was an enum.
+    enums: bool,
+    scope: &'a Scope,
     schema: Schema,
-    references: Vec<Reference>,
+    references: Vec<Reference<'a>>,
     /// Columns that have to be there: table, place, names.
-    keys: Vec<(usize, At, Vec<String>)>,
+    keys: Vec<(usize, At<'a>, Vec<String>)>,
     /// Types that have to be there.
-    types: Vec<(At, Name)>,
+    types: Vec<(At<'a>, Name)>,
     /// Where something was first.
-    seen: HashMap<String, usize>,
+    seen: HashMap<String, At<'a>>,
+    /// Of what is being read: its key, and the parts of a table.
+    place: Option<(String, Vec<PartPlace>, usize)>,
 }
 
-const LATER: &str = "belongs to migrations, which this version of drain does not have yet";
+/// How much a table has so far.
+#[derive(Clone, Copy)]
+struct Count {
+    columns: usize,
+    primary: usize,
+    uniques: usize,
+    checks: usize,
+    foreign_keys: usize,
+    constraints: usize,
+    indexes: usize,
+    triggers: usize,
+}
+
+impl Count {
+    fn of(t: &Table, triggers: usize) -> Self {
+        Self {
+            columns: t.columns.len(),
+            primary: t.primary_key.iter().len(),
+            uniques: t.uniques.len(),
+            checks: t.checks.len(),
+            foreign_keys: t.foreign_keys.len(),
+            constraints: t.constraints.len(),
+            indexes: t.indexes.len(),
+            triggers,
+        }
+    }
+}
 
 impl<'a> Parser<'a> {
     /// The next line that says something, if it is at least this far to the right.
@@ -1251,12 +1805,7 @@ impl<'a> Parser<'a> {
                 continue;
             }
             let indent = text.len() - inside.len();
-            let line = Line {
-                number: self.next + 1,
-                text: text.trim_end(),
-                pos: indent,
-                indent,
-            };
+            let line = Line::new(self.file, self.next + 1, text.trim_end(), self.scope);
             if text[..indent].contains(|c| c != ' ') {
                 return Err(line.error("only spaces can stand before a line, no tabs"));
             }
@@ -1306,6 +1855,7 @@ impl<'a> Parser<'a> {
                 }
                 if depth < indent {
                     let at = At {
+                        file: self.file,
                         line: self.next + 1,
                         column: depth + 1,
                     };
@@ -1325,33 +1875,71 @@ impl<'a> Parser<'a> {
     }
 
     /// Fails if there has been one before.
-    fn once(&mut self, at: At, what: String) -> Result<()> {
-        if let Some(line) = self.seen.get(&what) {
-            return Err(at.error(format_args!("{what} is already in line {line}")));
+    fn once(&mut self, at: At<'a>, what: String) -> Result<()> {
+        if let Some(first) = self.seen.get(&what) {
+            let file = match first.file == at.file {
+                true => String::new(),
+                false => format!(" of {}", first.file),
+            };
+            return Err(at.error(format_args!(
+                "{what} is already in line {}{file}",
+                first.line
+            )));
         }
-        self.seen.insert(what, at.line);
+        self.place
+            .get_or_insert_with(|| (what.clone(), Vec::new(), 0));
+        self.seen.insert(what, at);
         Ok(())
     }
 
-    fn version(&mut self) -> Result<()> {
+    fn at_line(&self, line: usize) -> At<'a> {
+        At {
+            file: self.file,
+            line: line + 1,
+            column: 1,
+        }
+    }
+
+    fn placed(&mut self, file: usize, lines: Range<usize>) -> Option<Place> {
+        let (key, parts, indent) = self.place.take()?;
+        Some(Place {
+            key,
+            file,
+            lines,
+            parts,
+            indent,
+        })
+    }
+
+    /// The version, and the schema that all of the file is in, which [`scopes`] knows.
+    fn head(&mut self) -> Result<()> {
+        self.enums = false;
         let Some(mut line) = self.line(0)? else {
             return Ok(());
         };
-        let is_version = line.eat_word("drn") && !line.rest().is_empty();
-        if !is_version {
-            self.next -= 1;
-            return Ok(());
+        if line.eat_word("drn") && !line.peek(":") && !line.rest().is_empty() {
+            let version = line.number()?;
+            if !(1..=i64::from(VERSION)).contains(&version) {
+                let e = line.error(format_args!(
+                    "this is version {version} of the format, and this drain reads versions up to {VERSION}"
+                ));
+                let e = e.of(crate::error::ErrorKind::Incompatible);
+                return Err(e.with_hint("drain update installs the latest version"));
+            }
+            self.enums = version == 1;
+            line.end()?;
+            line = match self.line(0)? {
+                Some(line) => line,
+                None => return Ok(()),
+            };
         }
-        let version = line.number()?;
-        if version != i64::from(VERSION) {
-            let e = err!(
-                Incompatible,
-                "line {}: this is version {version} of the format, and this drain reads version {VERSION}",
-                line.number
-            );
-            return Err(e.with_hint("drain update installs the latest version"));
+        if line.begins("in") && line.text != "in" {
+            line.eat_word("in");
+            line.name("a schema")?;
+            return line.end();
         }
-        line.end()
+        self.next = line.number - 1;
+        Ok(())
     }
 
     fn note(line: &mut Line, comment: &mut Option<String>) -> Result<()> {
@@ -1388,7 +1976,10 @@ impl<'a> Parser<'a> {
         line.pos += first.len();
         match first {
             "schema" => {
-                let name = line.name("a name")?;
+                let mut name = line.name("a name")?;
+                if line.eat("=") {
+                    name = line.name("the name of the schema")?;
+                }
                 line.end()?;
                 self.once(at, format!("schema {name}"))?;
                 let comment = self.only_note(&line)?;
@@ -1509,7 +2100,12 @@ impl<'a> Parser<'a> {
                 });
             }
             "drn" => return Err(at.error("the version can only be in the first line")),
-            _ => return Err(at.error(format_args!("{first} {LATER}"))),
+            "in" => return Err(at.error("in can only be at the beginning of a file")),
+            _ => {
+                return Err(
+                    at.error("this is a step and no schema: steps have a directory of their own")
+                );
+            }
         }
         Ok(())
     }
@@ -1554,7 +2150,7 @@ impl<'a> Parser<'a> {
             comment: None,
         };
         if line.eat_word("collate") {
-            d.collation = Some(line.full_name("a collation")?);
+            d.collation = Some(line.collation()?);
         }
         if line.eat("=") {
             d.default = Some(line.value()?);
@@ -1611,8 +2207,25 @@ impl<'a> Parser<'a> {
             }
         }
         line.need(":")?;
-        check.expression = text::expression(&line.sql()?);
-        check.comment = self.only_note(line)?;
+        line.skip();
+        let mut lines = match line.rest() {
+            "" => Vec::new(),
+            _ => vec![line.sql()?],
+        };
+        let long = lines.is_empty();
+        let comment = &mut check.comment;
+        self.inside(line.indent, |_, line| match line.eat_word("note") {
+            true => Self::note(line, comment),
+            false if long => {
+                lines.push(line.sql()?);
+                Ok(())
+            }
+            false => Err(line.expected("note")),
+        })?;
+        if lines.is_empty() {
+            return Err(line.error("expected SQL, but the line ends"));
+        }
+        check.expression = text::expression(&lines.join(" "));
         Ok(check)
     }
 
@@ -1704,7 +2317,7 @@ impl<'a> Parser<'a> {
                 nulls_first: None,
             };
             if line.eat_word("collate") {
-                part.collation = Some(line.full_name("a collation")?);
+                part.collation = Some(line.collation()?);
             }
             if line.eat_word("class") {
                 part.class = Some(line.name("an operator class")?);
@@ -1736,7 +2349,7 @@ impl<'a> Parser<'a> {
         Ok(i)
     }
 
-    fn needs_type(&mut self, at: At, ty: &Type) {
+    fn needs_type(&mut self, at: At<'a>, ty: &Type) {
         if let Type::Named { name, .. } = ty.element() {
             self.types.push((at, name.clone()));
         }
@@ -1755,79 +2368,20 @@ impl<'a> Parser<'a> {
         let number = self.schema.tables.len();
         self.schema.tables.push(Table::new(name));
         let mut t = self.schema.tables[number].clone();
+        let mut counts: Vec<(Count, usize, Option<String>, Option<&str>)> = Vec::new();
+        let mut indent = 0;
         self.inside(line.indent, |parser, line| {
-            let at = line.at();
-            let first = line.plain().filter(|w| IN_TABLE.contains(w));
-            let Some(first) = first else {
-                return parser.column(line, number, &mut t);
-            };
-            line.pos += first.len();
-            match first {
-                "note" => Self::note(line, &mut t.comment),
-                "unlogged" => {
-                    t.unlogged = true;
-                    line.end()
-                }
-                "options" => {
-                    line.need(":")?;
-                    t.options = line.options()?;
-                    Ok(())
-                }
-                "inherits" => {
-                    line.need(":")?;
-                    t.inherits.push(line.full_name("a table")?);
-                    while line.eat(",") {
-                        t.inherits.push(line.full_name("a table")?);
-                    }
-                    line.end()
-                }
-                "partition" => {
-                    if line.eat_word("by") {
-                        line.need(":")?;
-                        t.partition_by = Some(line.sql()?);
-                        return Ok(());
-                    }
-                    line.need_word("of")?;
-                    let of = line.full_name("a table")?;
-                    line.need(":")?;
-                    t.partition_of = Some((of, line.sql()?));
-                    Ok(())
-                }
-                "unique" if line.eat_word("index") => {
-                    let index = parser.index(line, true, &t.name.name, &t.indexes)?;
-                    parser.index_columns(number, at, &index);
-                    t.indexes.push(index);
-                    Ok(())
-                }
-                "index" => {
-                    let index = parser.index(line, false, &t.name.name, &t.indexes)?;
-                    parser.index_columns(number, at, &index);
-                    t.indexes.push(index);
-                    Ok(())
-                }
-                "key" | "unique" => parser.key(line, number, &mut t, first == "key"),
-                "check" => {
-                    let check = parser.check(line)?;
-                    t.checks.push(check);
-                    Ok(())
-                }
-                "constraint" => {
-                    let name = line.name("a name")?;
-                    line.need(":")?;
-                    let definition = text::expression(&line.sql()?);
-                    let comment = parser.only_note(line)?;
-                    t.constraints.push(Constraint {
-                        name,
-                        definition,
-                        comment,
-                    });
-                    Ok(())
-                }
-                "foreign" => parser.foreign(line, number, &mut t),
-                _ => Err(at.error(format_args!(
-                    "{first} {LATER}; for a column, write \"{first}\""
-                ))),
-            }
+            let count = Count::of(&t, parser.schema.triggers.len());
+            let word = line.plain().unwrap_or_default();
+            indent = line.indent;
+            parser.part(line, number, &mut t)?;
+            counts.push((
+                count,
+                line.number - 1,
+                line.comment.map(str::to_string),
+                Some(word),
+            ));
+            Ok(())
         })?;
         // Their names depend on the columns, which may come later.
         for i in 0..t.checks.len() {
@@ -1836,11 +2390,209 @@ impl<'a> Parser<'a> {
                 t.checks[i].name = unused(&usual, t.checks.iter().map(|c| c.name.as_str()));
             }
         }
+        let end = Count::of(&t, self.schema.triggers.len());
+        let ends = counts.iter().skip(1).map(|c| c.0).chain([end]);
+        let parts = counts
+            .iter()
+            .zip(ends)
+            .map(|((a, line, comment, word), b)| {
+                let mut keys = Vec::new();
+                let of = &t;
+                let column = |c| Item::Column(of, c).key();
+                keys.extend(t.columns[a.columns..b.columns].iter().map(column));
+                let primary = t.primary_key.iter().filter(|_| a.primary < b.primary);
+                keys.extend(primary.map(|k| Item::PrimaryKey(of, k).key()));
+                let unique = |k| Item::Unique(of, k).key();
+                keys.extend(t.uniques[a.uniques..b.uniques].iter().map(unique));
+                let check = |c| Item::Check(of, c).key();
+                keys.extend(t.checks[a.checks..b.checks].iter().map(check));
+                let foreign = |k| Item::ForeignKey(of, k).key();
+                let added = a.foreign_keys..b.foreign_keys;
+                keys.extend(t.foreign_keys[added].iter().map(foreign));
+                let constraint = |c| Item::Constraint(c).key();
+                let added = a.constraints..b.constraints;
+                keys.extend(t.constraints[added].iter().map(constraint));
+                let index = |i| Item::Index(of, i).key();
+                keys.extend(t.indexes[a.indexes..b.indexes].iter().map(index));
+                let triggers = &self.schema.triggers[a.triggers..b.triggers];
+                keys.extend(triggers.iter().map(|x| format!("trigger {}", x.name)));
+                if keys.is_empty() {
+                    let text = self.lines[*line].trim_start();
+                    keys.push(match word.unwrap_or_default() {
+                        "partition" if text[9..].trim_start().starts_with("by") => {
+                            "partition by".into()
+                        }
+                        "partition" => "partition of".into(),
+                        word => word.into(),
+                    });
+                }
+                PartPlace {
+                    keys,
+                    line: *line,
+                    comment: comment.clone(),
+                }
+            });
+        let parts = parts.collect();
+        if let Some(place) = &mut self.place {
+            (place.1, place.2) = (parts, indent);
+        }
         self.schema.tables[number] = t;
         Ok(())
     }
 
-    fn index_columns(&mut self, table: usize, at: At, index: &Index) {
+    /// A line of a table, and those that belong to it.
+    fn part(&mut self, line: &mut Line<'a>, number: usize, t: &mut Table) -> Result<()> {
+        let at = line.at();
+        if ["before", "after", "trigger"]
+            .iter()
+            .any(|w| line.begins(w))
+        {
+            return self.trigger(line, &t.name);
+        }
+        let first = line.plain().filter(|w| IN_TABLE.contains(w));
+        let Some(first) = first else {
+            return self.column(line, number, t);
+        };
+        line.pos += first.len();
+        match first {
+            "note" => Self::note(line, &mut t.comment),
+            "unlogged" => {
+                t.unlogged = true;
+                line.end()
+            }
+            "options" => {
+                line.need(":")?;
+                t.options = line.options()?;
+                Ok(())
+            }
+            "inherits" => {
+                line.need(":")?;
+                t.inherits.push(line.full_name("a table")?);
+                while line.eat(",") {
+                    t.inherits.push(line.full_name("a table")?);
+                }
+                line.end()
+            }
+            "partition" => {
+                if line.eat_word("by") {
+                    line.need(":")?;
+                    t.partition_by = Some(line.sql()?);
+                    return Ok(());
+                }
+                line.need_word("of")?;
+                let of = line.full_name("a table")?;
+                line.need(":")?;
+                t.partition_of = Some((of, line.sql()?));
+                Ok(())
+            }
+            "unique" if line.eat_word("index") => {
+                let index = self.index(line, true, &t.name.name, &t.indexes)?;
+                self.index_columns(number, at, &index);
+                t.indexes.push(index);
+                Ok(())
+            }
+            "index" => {
+                let index = self.index(line, false, &t.name.name, &t.indexes)?;
+                self.index_columns(number, at, &index);
+                t.indexes.push(index);
+                Ok(())
+            }
+            "key" | "unique" => self.key(line, number, t, first == "key"),
+            "check" => {
+                let check = self.check(line)?;
+                t.checks.push(check);
+                Ok(())
+            }
+            "constraint" => {
+                let name = line.name("a name")?;
+                line.need(":")?;
+                let definition = text::expression(&line.sql()?);
+                let comment = self.only_note(line)?;
+                t.constraints.push(Constraint {
+                    name,
+                    definition,
+                    comment,
+                });
+                Ok(())
+            }
+            _ => self.foreign(line, number, t),
+        }
+    }
+
+    /// `before insert or update of a, b when new.a > 0: f()`
+    fn trigger(&mut self, line: &mut Line<'a>, on: &Name) -> Result<()> {
+        let at = line.at();
+        let name = match line.eat_word("trigger") {
+            true => Some(line.name("a name")?),
+            false => None,
+        };
+        let mut runs = Runs {
+            before: line.eat_word("before"),
+            ..Runs::default()
+        };
+        if !runs.before && !line.eat_word("after") {
+            return Err(line.expected("before or after"));
+        }
+        loop {
+            let Some(event) = EVENTS.iter().position(|e| line.eat_word(e)) else {
+                return Err(line.expected("insert, update, delete or truncate"));
+            };
+            runs.events[event] = true;
+            if EVENTS[event] == "update" && line.eat_word("of") {
+                runs.columns = line.names("a column")?;
+            }
+            if !line.eat_word("or") {
+                break;
+            }
+        }
+        let mut fires = Fires::Usually;
+        loop {
+            match () {
+                () if line.eat_word("at") => {
+                    line.need_word("commit")?;
+                    runs.constraint = Some(Timing::Deferred);
+                }
+                () if line.eat_word("constraint") => runs.constraint = Some(Timing::Immediate),
+                () if line.eat_word("deferrable") => runs.constraint = Some(Timing::Deferrable),
+                () if line.eat_word("per") => {
+                    line.need_word("statement")?;
+                    runs.per_statement = true;
+                }
+                () if line.eat_word("disabled") => fires = Fires::Never,
+                () if line.eat_word("replica") => fires = Fires::OnReplicas,
+                () if line.eat_word("always") => fires = Fires::Always,
+                () => break,
+            }
+        }
+        if line.eat_word("when") {
+            let Some(end) = short::colon(line.rest()) else {
+                return Err(line.expected("a condition, and then : and a function"));
+            };
+            let when = text::expression(&line.rest()[..end]);
+            if when.is_empty() {
+                return Err(line.error("expected a condition"));
+            }
+            runs.when = Some(when);
+            line.pos += end;
+        }
+        line.need(":")?;
+        runs.function = line.full_name("a function")?;
+        runs.arguments = line.brackets()?;
+        line.end()?;
+        let name = name.unwrap_or_else(|| runs.function.name.clone());
+        let comment = self.only_note(line)?;
+        self.once(at, format!("trigger {name} on {on}"))?;
+        self.schema.triggers.push(Trigger {
+            definition: runs.definition(&name, on),
+            name,
+            on: on.clone(),
+            fires,
+            comment,
+        });
+        Ok(())
+    }
+
+    fn index_columns(&mut self, table: usize, at: At<'a>, index: &Index) {
         let columns = index.parts.iter().filter_map(|p| match &p.of {
             IndexOf::Column(name) => Some(name.clone()),
             IndexOf::Expression(_) => None,
@@ -1902,7 +2654,7 @@ impl<'a> Parser<'a> {
 
     fn add_foreign_key(
         &mut self,
-        at: At,
+        at: At<'a>,
         number: usize,
         t: &mut Table,
         mut k: ForeignKey,
@@ -1947,9 +2699,27 @@ impl<'a> Parser<'a> {
         line.skip();
         let type_at = line.at();
         let mut reference = None;
-        let ty = match line.ty()? {
+        let mut narrow = None;
+        let written = match line.ty()? {
+            Written::Words(words) if !self.enums => {
+                narrow = Some(Narrow::Words(words));
+                Written::Type(Type::Text)
+            }
+            Written::ListOf(_) if !self.enums => {
+                return Err(type_at.error(
+                    "a list of words needs an enum with a name: enum NAME: a | b, and then [NAME]",
+                ));
+            }
+            other => other,
+        };
+        let is_list = matches!(written, Written::ListOf(_));
+        let ty = match written {
             Written::Type(ty) => ty,
-            Written::Enum { values, list } => {
+            Written::Narrow(ty, limit) => {
+                narrow = Some(limit);
+                ty
+            }
+            Written::Words(values) | Written::ListOf(values) => {
                 let of = enum_of(&t.name, &name);
                 self.once(type_at, format!("type {of}"))?;
                 self.schema.enums.push(Enum {
@@ -1958,7 +2728,11 @@ impl<'a> Parser<'a> {
                     comment: None,
                 });
                 let ty = Type::named(of);
-                if list { Type::List(Box::new(ty)) } else { ty }
+                if is_list {
+                    Type::List(Box::new(ty))
+                } else {
+                    ty
+                }
             }
             Written::Reference { table, column } => {
                 let mut k = new_foreign_key(String::new(), vec![name.clone()], table);
@@ -1981,7 +2755,7 @@ impl<'a> Parser<'a> {
                 let key = Key::new("", vec![c.name.clone()]);
                 self.add_key(word_at, t, key, primary)?;
             } else if line.eat_word("collate") {
-                c.collation = Some(line.full_name("a collation")?);
+                c.collation = Some(line.collation()?);
             } else if line.eat_word("auto") {
                 c.auto = Some(self.auto(line, t, &c.name)?);
             } else if line.eat("=") {
@@ -1990,8 +2764,6 @@ impl<'a> Parser<'a> {
                 let stored = line.text[..line.pos].ends_with("computed");
                 let expression = text::expression(&line.sql()?);
                 c.computed = Some(Computed { expression, stored });
-            } else if line.eat_word("was") {
-                return Err(word_at.error(format_args!("was {LATER}")));
             } else {
                 let ruled = match &mut reference {
                     Some(k) => line.rule(k)?,
@@ -2009,17 +2781,16 @@ impl<'a> Parser<'a> {
                 at.error("a column has a default, or counts, or is computed: only one of them")
             );
         }
-        self.inside(line.indent, |_, line| {
-            if line.eat_word("note") {
-                return Self::note(line, &mut c.comment);
-            }
-            for word in ["up", "down", "was"] {
-                if line.plain() == Some(word) {
-                    return Err(line.error(format_args!("{word} {LATER}")));
-                }
-            }
-            Err(line.expected("note"))
-        })?;
+        c.comment = self.only_note(line)?;
+        if let Some(expression) = narrow.and_then(|n| n.expression(&c.name, &c.ty)) {
+            t.checks.push(Check {
+                name: String::new(),
+                expression,
+                no_inherit: false,
+                not_valid: false,
+                comment: None,
+            });
+        }
         if let Some(k) = reference {
             self.add_foreign_key(type_at, number, t, k, Some(t.columns.len()));
         }
@@ -2214,18 +2985,21 @@ orders
 ";
 
     /// Everything that there are words for.
-    const ALL: &str = r#"drn 1
+    const ALL: &str = r#"drn 2
 
 extension citext
 extension vector in ext
 
 schema app
   note: Things of the app
-schema "odd one"
+schema odd_one = "odd one"
+schema trade = "shop.trade"
 
+enum items_kinds: one | two
 enum plan: a | b | now
 enum app.mood: good | "so so" | bad
   note: "  How it\nis "
+enum trade.kind: a | b
 
 domain app.short: str(5)? collate C = "x"
   note: Up to five
@@ -2235,6 +3009,12 @@ domain app.short: str(5)? collate C = "x"
 sequence owned: int owned by items(id)
 sequence app.ticket: bigint start 100 step -5 min 1 max 200 cache 3 cycle
   note: For the queue
+
+after
+  before: int
+  after: int
+  trigger: int
+  up: int
 
 "enum"
   "key": int
@@ -2249,7 +3029,12 @@ items
   other: pg.char(3)? = "abc"
   kind: old | "brand new" = "brand new"
     note: What it is
-  kinds: [one | two]? = []
+  kinds: [items_kinds]? = []
+  level: (low | high)? = high
+  size: "x, y" | now = "other"
+  count: bigint(> 0)
+  share: decimal(5, 2, 0..100) = 0
+  label: str(<= 80)? unique
   mood: app.mood? = good
   plan: plan = "now"
   mail: citext
@@ -2268,7 +3053,12 @@ items
   twice: int computed n * 2
   thrice: int virtual n * 3
   unique items_two nulls equal: code, n include f
-  check: n > 0
+  check items_level_known:
+    level <> 'high'::text
+    OR count > 1000
+    OR share > 50::numeric AND label IS NOT NULL
+    OR n = 5 AND f > 1::double precision
+    note: Long
   check items_n_check1 no inherit: n > 1
     note: Why not
   foreign items_self: n, f -> pairs on delete set null (n) match full not valid
@@ -2303,6 +3093,15 @@ app.links
   item: -> items key
   code: -> items(code)?
   again: -> app.links
+
+trade.orders
+  id: bigint key
+  user: -> pairs(a)
+  kind: trade.kind?
+  trigger late after insert or update of id, kind at commit when new.id > 0: app.f(1, 'a: b')
+    note: At the end
+  trigger logs after delete or truncate per statement disabled: trade.log()
+  before insert: trade.stamp()
 
 view v
   options: security_barrier=true
@@ -2361,10 +3160,19 @@ sql policy "own on items":
         let users = s.table(&Name::public("users")).unwrap();
         assert_eq!(users.uniques[0].name, "users_email_key");
         assert_eq!(users.columns[3].default, Some(Value::Text("free".into())));
-        assert_eq!(s.enums[0].name, Name::public("users_plan"));
+        let check = &users.checks[0];
+        assert_eq!(check.name, "users_plan_check");
+        let words = "ARRAY['free'::text, 'pro'::text, 'team'::text]";
+        assert_eq!(check.expression, format!("plan = ANY ({words})"));
         // It is printed as it was, in another order of the tables.
         let (users, orders) = SHOP.split_once("\n\n").unwrap();
-        assert_eq!(print(&s), format!("drn 1\n\n{orders}\n{users}\n"));
+        assert_eq!(print(&s), format!("drn 2\n\n{orders}\n{users}\n"));
+
+        // In the first version, it was an enum.
+        let s = parse(&format!("drn 1\n{SHOP}")).unwrap();
+        assert_eq!(s.enums[0].name, Name::public("users_plan"));
+        assert!(print(&s).contains("enum users_plan: free | pro | team\n"));
+        assert!(print(&s).contains("  plan: users_plan = free\n"));
     }
 
     #[test]
@@ -2374,12 +3182,107 @@ sql policy "own on items":
         for (a, b) in text.lines().zip(ALL.lines()) {
             assert_eq!(a, b);
         }
+        let orders = s.table(&Name::new("shop.trade", "orders")).unwrap();
+        assert_eq!(orders.columns[1].ty, Type::SmallInt);
+        let late = s.triggers.iter().find(|t| t.name == "late").unwrap();
+        assert!(
+            late.definition
+                .ends_with("WHEN (new.id > 0) EXECUTE FUNCTION app.f(1, 'a: b')")
+        );
         assert_eq!(text, ALL);
         assert_eq!(parse(&text).unwrap(), s);
         let links = s.table(&Name::new("app", "links")).unwrap();
         assert_eq!(links.columns[1].ty, Type::VarChar(Some(8)));
         assert_eq!(links.columns[2].ty, Type::BigInt);
         assert!(s.functions[1].definition.contains("\n\n  $function$"));
+    }
+
+    #[test]
+    fn several_files() {
+        let files = [
+            (
+                "schema.drn",
+                "drn 2\nschema trade = \"shop.trade\"\nusers\n  id: int key\n",
+            ),
+            (
+                "trade/all.drn",
+                "# Money\nin trade\n\nenum kind: a | b\norders\n  id: int key\n  user: -> public.users\n  kind: kind\n  name: str collate C\n  before insert: f()\nlines\n  of: -> orders\n",
+            ),
+            (
+                "trade/f.sql",
+                "-- About it\n-- note: Stamps\nCREATE OR REPLACE FUNCTION \"shop.trade\".f(a int default g(1, 2), OUT b text)\n AS $$ ; CREATE\ncreate function x() $$;\n\ncreate procedure \"P\"( )\nBEGIN ATOMIC\n SELECT 1;\nEND;\n",
+            ),
+        ];
+        let list = files.map(|(path, text)| File { path, text });
+        let found = read(&list).unwrap();
+        let s = &found.schema;
+        let orders = s.table(&Name::new("shop.trade", "orders")).unwrap();
+        assert_eq!(orders.foreign_keys[0].table, Name::public("users"));
+        assert_eq!(orders.columns[3].collation, Some(Name::public("C")));
+        assert_eq!(
+            orders.columns[2].ty,
+            Type::named(Name::new("shop.trade", "kind"))
+        );
+        assert!(
+            s.triggers[0]
+                .definition
+                .contains("FUNCTION \"shop.trade\".f()")
+        );
+        let [p, f] = &s.functions[..] else {
+            panic!("{:?}", s.functions);
+        };
+        assert!(p.procedure && p.name == Name::public("P") && p.arguments.is_empty());
+        assert!(p.definition.ends_with("SELECT 1;\nEND"), "{}", p.definition);
+        assert_eq!(f.arguments, "a int, OUT b text");
+        assert_eq!(f.comment.as_deref(), Some("Stamps"));
+        assert!(f.definition.ends_with("function x() $$"));
+        let of = |key: &str| {
+            let found = found.places.iter().find(|p| p.key.ends_with(key));
+            let p = found.unwrap();
+            (p.file, p.lines.clone())
+        };
+        assert_eq!(of("shop.trade.orders"), (1, 4..10));
+        assert_eq!(of("shop.trade.lines"), (1, 10..12));
+        assert_eq!(of("f(a int, OUT b text)"), (2, 1..5));
+        assert_eq!(of("P()"), (2, 6..10));
+
+        for (path, text, message) in [
+            (
+                "a.drn",
+                "users\n  id: int",
+                "a.drn: line 1, column 1: table, view or sequence users is already in line 3 of schema.drn",
+            ),
+            (
+                "a.drn",
+                "in nowhere\na\n  b: int\nin b",
+                "a.drn: line 4, column 1: in can only be at the beginning",
+            ),
+            (
+                "a.drn",
+                "schema trade = x",
+                "a.drn: line 1, column 1: trade is the name of another schema",
+            ),
+            ("a.drn", "step x", "a.drn: line 1, column 1: this is a step"),
+            (
+                "a.sql",
+                "-- x\n\nSELECT 1",
+                "a.sql: line 3, column 1: only functions",
+            ),
+            (
+                "a.sql",
+                "CREATE FUNCTION f() AS $$ $$;\nDROP TABLE x;\n",
+                "a.sql: line 1, column 1: only functions",
+            ),
+            (
+                "a.sql",
+                "CREATE FUNCTION f",
+                "a.sql: line 1, column 1: expected a name",
+            ),
+        ] {
+            let more = [list[0], File { path, text }];
+            let e = read(&more).err().expect(text).to_string();
+            assert!(e.starts_with(message), "{text}\n  {e}\n  {message}");
+        }
     }
 
     #[test]
@@ -2390,8 +3293,17 @@ sql policy "own on items":
         assert!(t.is_key("id"));
         assert_eq!(t.columns[0].comment.as_deref(), Some("An  id"));
         assert_eq!(t.columns[1].default, Some(Value::EmptyList));
+        // In SQL, one space is not enough, and quotes hide everything.
+        let text = "t\n  a: int = sql 5 # 2  # five\n  check: a # 1 > 0 AND '  #' <> ''  # odd\n  check b:  # two\n    a > 1  # one\n    AND a < 9  # other\n  index: a where a > 0  # most\n";
+        let t = &parse(text).unwrap().tables[0];
+        assert_eq!(t.columns[0].default, Some(Value::Sql("5 # 2".into())));
+        assert_eq!(t.checks[1].expression, "a # 1 > 0 AND '  #' <> ''");
+        assert_eq!(t.checks[0].expression, "a > 1 AND a < 9");
+        assert_eq!(t.indexes[0].predicate.as_deref(), Some("a > 0"));
         assert_eq!(parse("").unwrap(), Schema::default());
         assert_eq!(parse("drn 1").unwrap(), Schema::default());
+        assert_eq!(parse("drn 2\nin app").unwrap(), Schema::default());
+        assert!(parse("in\n  a: int").unwrap().tables[0].name.is_public());
     }
 
     #[test]
@@ -2469,20 +3381,31 @@ sql policy "own on items":
                 "line 2, column 3: a column has a default, or counts",
             ),
             (
-                "a\n  b: [str] was c",
-                "line 2, column 12: was belongs to migrations",
+                "a\n  b: [x | y]",
+                "line 2, column 6: a list of words needs an enum",
             ),
             (
-                "a\n  b: int\n    up: b = 1",
-                "line 3, column 5: up belongs to migrations",
+                "a\n  b: int(> x)",
+                "line 2, column 6: expected a limit such as int(> 0)",
             ),
             (
-                "a\n  drop: b",
-                "line 2, column 3: drop belongs to migrations",
+                "a\n  b: time(> 0)",
+                "line 2, column 6: time cannot have such a limit",
+            ),
+            ("a\n  b: [int(> 0)]", "line 2, column 7: what is in a list"),
+            ("a\n  b: (x)", "line 2, column 8: expected |, not )"),
+            ("a\n  b: int\n  check:", "line 3, column 9: expected SQL"),
+            (
+                "a\n  b: int\n  before insert x: f()",
+                "line 3, column 17: expected :, not x:",
             ),
             (
-                "migration: 0001 emails",
-                "line 1, column 1: migration belongs to migrations",
+                "a\n  b: int\n  after b: f()",
+                "line 3, column 9: expected insert, update",
+            ),
+            (
+                "a\n  b: int\n  after insert when new.b > 0",
+                "line 3, column 21: expected a condition",
             ),
             (
                 "a\n  index: (lower(b)",
@@ -2508,7 +3431,7 @@ sql policy "own on items":
                 "{text:?}\n  {found}\n  {message}"
             );
         }
-        let e = parse("drn 2\nwhat ever").unwrap_err();
+        let e = parse("drn 3\nwhat ever").unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Incompatible);
     }
 

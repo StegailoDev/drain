@@ -165,13 +165,18 @@ pub struct Settings {
     pub container: Option<String>,
     /// Restore over data that is there.
     pub replace: bool,
-    /// Only tell what would be removed.
+    /// Only tell what would be removed or written.
     pub dry_run: bool,
     /// The file for a schema or for code, or `-` for none.
     pub out: Option<PathBuf>,
+    /// The schema that people edit, a file or a directory. By default, `schema` if there
+    /// is such a directory, else `schema.drn`.
+    pub schema: Option<PathBuf>,
+    /// The directory with its steps. By default, `steps` beside it.
+    pub steps: Option<PathBuf>,
     /// What code is made for.
     pub orm: Option<crate::Orm>,
-    /// Write nothing, and tell whether the file for the code is up to date.
+    /// Write nothing, and tell whether the code or the step is up to date.
     pub check: bool,
     /// How to reach the places.
     pub place: dsync::Config,
@@ -217,6 +222,8 @@ impl Default for Settings {
             replace: false,
             dry_run: false,
             out: None,
+            schema: None,
+            steps: None,
             orm: None,
             check: false,
             place,
@@ -268,6 +275,8 @@ pub const NAMES: &[(&str, ValueKind)] = &[
     ("replace", ValueKind::Switch),
     ("dry-run", ValueKind::Switch),
     ("out", ValueKind::One),
+    ("schema", ValueKind::One),
+    ("steps", ValueKind::One),
     ("orm", ValueKind::One),
     ("check", ValueKind::Switch),
     // The rest goes to dsync.
@@ -408,6 +417,8 @@ impl Settings {
             "replace" => self.replace = flag(value)?,
             "dry-run" => self.dry_run = flag(value)?,
             "out" => self.out = Some(value.into()),
+            "schema" => self.schema = Some(value.into()),
+            "steps" => self.steps = Some(value.into()),
             "orm" => self.orm = Some(value.parse()?),
             "check" => self.check = flag(value)?,
             "s3-access-key" | "s3-secret-key" | "s3-session-token" => {

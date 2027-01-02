@@ -50,6 +50,7 @@ pub use dsync;
 pub use error::{Error, ErrorKind, Result};
 pub use event::{Cancel, Event, Events};
 pub use jobs::{Backup, Check, Exported, Pruned, Restored, Stored, Verified};
+pub use schema::derive::Derived;
 pub use schema::jobs::{Diff, Init};
 pub use schema::{Change, Schema};
 pub use seal::KeyPair;
@@ -245,7 +246,7 @@ pub fn export_to(
 }
 
 /// Reads a schema and changes nothing: that of the database `from`, or of a file such as
-/// `schema.drn`. What it cannot hold is told as [`Event::Warning`].
+/// `schema.drn`, or of a directory with many. What it cannot hold is told as [`Event::Warning`].
 pub fn read_schema(settings: &Settings) -> Result<Schema> {
     run(settings, schema::jobs::read)
 }
@@ -255,9 +256,9 @@ pub async fn read_schema_async(settings: &Settings) -> Result<Schema> {
     run_async(settings, schema::jobs::read).await
 }
 
-/// Writes the schema of the database `from` into the file [`Settings::out`], by default
-/// `schema.drn`. If there is one already, it is an error, unless [`Settings::replace`]
-/// is set.
+/// Writes the schema of the database `from` into the file or directory [`Settings::out`],
+/// by default `schema.drn`. If there is one already, it is an error, unless
+/// [`Settings::replace`] is set: then only the lines change that say something else.
 pub fn init(settings: &Settings) -> Result<Init> {
     run(settings, schema::jobs::init)
 }
@@ -276,6 +277,22 @@ pub fn diff(settings: &Settings) -> Result<Diff> {
 /// Like [`diff`], for async code.
 pub async fn diff_async(settings: &Settings) -> Result<Diff> {
     run_async(settings, schema::jobs::diff).await
+}
+
+/// Writes the step from the schema as it was to [`Settings::schema`] as it is, into a file
+/// in [`Settings::steps`]. What nobody can know from the two is in it as a question, and
+/// what somebody has answered stays.
+///
+/// How the schema was is in Git, or [`Settings::from`] says it: a revision, a file, a
+/// directory, an archive or a database. With [`Settings::check`] and
+/// [`Settings::dry_run`], it writes nothing: see [`Derived::is_done`].
+pub fn derive_steps(settings: &Settings) -> Result<Derived> {
+    run(settings, schema::derive::derive_steps)
+}
+
+/// Like [`derive_steps`], for async code.
+pub async fn derive_steps_async(settings: &Settings) -> Result<Derived> {
+    run_async(settings, schema::derive::derive_steps).await
 }
 
 /// Writes code for [`Settings::orm`] into the file [`Settings::out`], from the schema of

@@ -1,0 +1,18 @@
+state: new | paid | "so: \"what\"" = new
+level: (low | high)?
+size: str?
+small: smallint(> 0)
+count: int(>= -5)?
+total: bigint(0..5000000000)?
+huge: bigint(< 9000000000)?
+rate: decimal(0..1)?
+ratio: float(> 0)?
+scale: real(-0.5..1.5)?
+label: str(<= 80)?
+code: str(1..8)
+kind: kind? = in
+before insert: stamp()
+trigger second before update of state, before when old.state IS DISTINCT FROM new.state OR new.label = 'x: y'::text: stamp('a', 'it''s: "b"')
+after insert or delete or truncate per statement disabled: public.log_it()
+trigger at_last after insert or update at commit: public.log_it()
+trigger perhaps after delete deferrable always: public.log_it()

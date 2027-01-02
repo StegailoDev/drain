@@ -3,7 +3,9 @@
 use super::drn::{self, Item};
 use super::fingerprint as form;
 use super::model::*;
+use super::short::Runs;
 use serde_json::Value as Json;
+use std::collections::BTreeSet;
 
 /// One thing that is not the same in two schemas.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +74,32 @@ impl<'a> Compare<'a> {
         }
     }
 
+    fn triggers(&mut self, on: &Name, from: &[&'a Trigger], to: &[&'a Trigger]) {
+        let whole = self.from.table(on).is_some() != self.to.table(on).is_some();
+        let told = |t: &Trigger| whole && Runs::of(t).is_some();
+        let names = from.iter().chain(to).map(|t| &t.name);
+        let names: BTreeSet<&String> = names.collect();
+        for name in names {
+            let of = |list: &[&'a Trigger]| list.iter().find(|t| t.name == *name).copied();
+            let (old, new) = (of(from), of(to));
+            let same = match (old, new) {
+                (Some(old), Some(new)) => form::trigger(old) == form::trigger(new),
+                (Some(only), None) | (None, Some(only)) => told(only),
+                (None, None) => true,
+            };
+            if !same {
+                let text = |s, t: &'a Trigger| drn::snippet(s, &Item::Trigger(t));
+                self.changes.push(Change {
+                    kind: "trigger".into(),
+                    table: Some(on.to_string()),
+                    name: name.clone(),
+                    before: old.map(|t| text(self.from, t)),
+                    after: new.map(|t| text(self.to, t)),
+                });
+            }
+        }
+    }
+
     fn table(&mut self, a: &'a Table, b: &'a Table) {
         let table = Some(&a.name);
         let (own, other) = (form::table_itself(a), form::table_itself(b));
@@ -123,7 +151,7 @@ impl<'a> Compare<'a> {
 impl Schema {
     /// What has to change to make `other` of this schema. It is empty exactly if both
     /// have the same [fingerprint](Schema::fingerprint).
-    pub fn changes(&self, other: &Schema) -> Vec<Change> {
+    pub fn changes<'a>(&'a self, other: &'a Schema) -> Vec<Change> {
         let mut c = Compare {
             from: self,
             to: other,
@@ -180,13 +208,17 @@ impl Schema {
             function,
             Function
         );
-        things!(
-            "trigger",
-            triggers,
-            |x| format!("{} on {}", x.name, x.on),
-            trigger,
-            Trigger
-        );
+        // Below the table they are of. A new table has its own already.
+        let mut tables: Vec<&Name> = self.triggers.iter().map(|t| &t.on).collect();
+        tables.extend(other.triggers.iter().map(|t| &t.on));
+        tables.sort();
+        tables.dedup();
+        for on in tables {
+            let of = |s: &'a Schema| -> Vec<&'a Trigger> {
+                s.triggers.iter().filter(|t| t.on == *on).collect()
+            };
+            c.triggers(on, &of(self), &of(other));
+        }
         things!(
             "other",
             other,
@@ -218,17 +250,21 @@ mod tests {
             "users\n  mood: a | b | c\n  id: bigint key\n  name: str\n  age: int?\nnew\n  x: int\n";
         let found = changes(a, b);
         let expected = [
-            ("enum", "users_mood", "changed"),
             ("table", "old", "removed"),
             ("table", "new", "added"),
             ("column", "id", "changed"),
             ("column", "age", "added"),
             ("unique", "users_name_key", "removed"),
+            ("check", "users_mood_check", "changed"),
         ];
         assert_eq!(found.len(), expected.len(), "{found:?}");
         for ((kind, name, what), expected) in found.iter().zip(expected) {
             assert_eq!((kind.as_str(), name.as_str(), *what), expected);
         }
+        let t = "t\n  a: int\n";
+        let f = format!("{t}  before insert: f()\n");
+        assert_eq!(changes(t, &f), [("trigger".into(), "f".into(), "added")]);
+        assert_eq!(changes("", &f), [("table".into(), "t".into(), "added")]);
         // Another order of the columns is no difference.
         assert!(changes("t\n  a: int\n  b: int", "t\n  b: int\n  a: int").is_empty());
         assert!(!changes("t\n  a: int\n  key: a", "t\n  a: int\n  key k: a").is_empty());
@@ -243,5 +279,12 @@ mod tests {
         assert_eq!(changes[0].table.as_deref(), Some("t"));
         assert_eq!(changes[0].before.as_deref(), Some("a: str?"));
         assert_eq!(changes[0].after.as_deref(), Some("a: str\n  note: x"));
+
+        let a = Schema::parse("t\n  a: (x | y)? = x\n  after insert: f()").unwrap();
+        let b = Schema::parse("t\n  a: (x | y | z)? = x\n  after delete: f()").unwrap();
+        let changes = a.changes(&b);
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].after.as_deref(), Some("a: (x | y | z)? = x"));
+        assert_eq!(changes[1].before.as_deref(), Some("after insert: f()"));
     }
 }

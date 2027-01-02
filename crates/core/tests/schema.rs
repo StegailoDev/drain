@@ -67,6 +67,53 @@ fn init_writes_over_nothing() {
 }
 
 #[test]
+fn a_directory() {
+    let t = Test::new("directory");
+    let text = format!("# Mine\n{SCHEMA}\nshop.orders\n  id: int key\n  user: -> users\n");
+    fs::write(t.0.join("a.drn"), text).unwrap();
+    let mut s = t.settings("from DIR/a.drn\nout DIR/schema");
+    let init = drain::init(&s).unwrap();
+    assert_eq!(init.written.len(), 3);
+    assert!(t.read("schema/users.drn").starts_with("users\n"));
+    let orders = t.read("schema/shop/orders.drn");
+    assert!(orders.starts_with("in shop\n\norders\n"), "{orders}");
+    let of = |a: &str, b: &str| {
+        let diff = drain::diff(&t.settings(&format!("from DIR/{a}\nto DIR/{b}")));
+        diff.unwrap().is_same()
+    };
+    assert!(of("schema", "a.drn") && of("schema/", "schema"));
+    assert_eq!(kind(drain::init(&s)), ErrorKind::Conflict);
+
+    // Only what is not the same any more is written, or removed.
+    let orders = format!("# All sales\n{orders}");
+    fs::write(t.0.join("schema/shop/orders.drn"), &orders).unwrap();
+    s.replace = true;
+    let init = drain::init(&s).unwrap();
+    assert!(init.written.is_empty() && init.removed.is_empty());
+    fs::write(t.0.join("a.drn"), "shop.orders\n  id: bigint key\n").unwrap();
+    let init = drain::init(&s).unwrap();
+    assert_eq!((init.written.len(), init.removed.len()), (1, 1));
+    assert!(!t.0.join("schema/users.drn").exists());
+    assert_eq!(
+        t.read("schema/shop/orders.drn"),
+        "# All sales\nin shop\n\norders\n  id: bigint key\n"
+    );
+    fs::write(t.0.join("a.drn"), "users\n  id: bigint key\n").unwrap();
+    drain::init(&s).unwrap();
+    assert!(!t.0.join("schema/shop").exists());
+
+    // A mistake names the file, and nobody loses files that are no schema.
+    fs::write(t.0.join("schema/b.sql"), "DROP TABLE users;\n").unwrap();
+    let e = drain::init(&s).unwrap_err();
+    assert!(e.to_string().contains("schema/b.sql: line 1"), "{e}");
+    assert!(t.0.join("schema/b.sql").exists());
+
+    let code = t.settings("from DIR/schema\norm sqlx");
+    fs::remove_file(t.0.join("schema/b.sql")).unwrap();
+    assert!(drain::generate(&code).unwrap().code.text.contains("User"));
+}
+
+#[test]
 fn diff_of_files() {
     let t = Test::new("diff");
     fs::write(t.0.join("b.drn"), SCHEMA.replace("name: str?", "name: str")).unwrap();

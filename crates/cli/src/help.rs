@@ -12,6 +12,7 @@ drain: database backups with one command
 
   drain init    DATABASE            write its schema into schema.drn
   drain diff    A B                 compare two schemas
+  drain schema derive-steps         write down what a change of schema.drn does to the rows
   drain generate DATABASE --orm X   code for drizzle, prisma, sqlalchemy, gorm, sqlx
 
 DATABASE is postgres://, mysql://, mariadb://, mongodb://, redis://, valkey:// or an
@@ -37,8 +38,11 @@ Usage:
   drain prune   PLACE… --keep N     remove old backups
   drain dump    DATABASE [FILE]     write one dump, as in shop.sql.zst, or to stdout
   drain export  ARCHIVE [--out FILE]  write plain SQL of a backup in the format drain
-  drain init    DATABASE [FILE]     write its schema into a file, schema.drn by default
+  drain init    DATABASE [FILE|DIR] write its schema into a file, schema.drn by default, or
+                                    into a directory with a file for each table
   drain diff    A B                 compare two schemas: databases, files, or archives
+  drain schema derive-steps         write the step from the schema in Git to the one that is
+                                    there now: what becomes of the rows
   drain generate SOURCE --orm NAME  make code from the schema of a database or file
   drain tools                       show which pg_dump, mysqldump, … are there
   drain tools   ENGINE[:VERSION]…   get them before they are needed: postgres:16 mysql
@@ -95,16 +99,23 @@ What is kept (without these, everything is):
       --weekly N  --monthly N  --yearly N
       --keep-for TIME      all that are not older than 30d, 12w, 1y
   -n, --dry-run            prune: only show what would be removed
+                           derive-steps: only print the step
                            update: only tell whether there is a newer version
 
 Schemas (PostgreSQL only):
       --orm NAME           drizzle, prisma, sqlalchemy, gorm, sqlx
       --out FILE           where the code goes (default: stdout), also the SQL of export
-      --check              write nothing; exit status 3 if the file is out of date
+      --schema PATH        derive-steps: the schema (default: schema/ or schema.drn)
+      --steps DIR          derive-steps: where the steps are (default: steps/ beside it)
+      --from SCHEMA        derive-steps: what it was, if Git does not know: a revision, a
+                           file, an archive or a database
+      --name NAME          derive-steps: what the step is called
+      --check              generate, derive-steps: write nothing; exit status 3 if a file is
+                           out of date or a question is open
 
 How it is done:
-      --replace            restore over data that is there; init, generate, export: over
-                           a file
+      --replace            restore over data that is there; generate, export: over a file;
+                           init: bring the files up to date, comments stay
       --jobs N             parallel connections, where the tools can do that
       --timeout TIME       give up after 90s, 10m, 2h
       --retries N          for lost connections to the place (default 3)
